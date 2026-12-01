@@ -40,6 +40,8 @@ const SECCIONES = [
   { id: 'balance', titulo: 'El Inicio y el balance', rol: 'todos', Contenido: Balance },
   { id: 'vender', titulo: 'Registrar una venta', rol: 'todos', Contenido: Vender },
   { id: 'fiados', titulo: 'Ventas fiadas', rol: 'todos', Contenido: Fiados },
+  { id: 'clientes', titulo: 'Clientes', rol: 'todos', Contenido: Clientes },
+  { id: 'turno', titulo: 'Abrir y cerrar la caja', rol: 'todos', Contenido: Turno },
   { id: 'stock', titulo: 'Stock', rol: 'todos', Contenido: Stock },
   { id: 'traspasos', titulo: 'Traspasos entre locales', rol: 'encargado', Contenido: Traspasos },
   { id: 'compras', titulo: 'Compras y deudas', rol: 'dueno', Contenido: Compras },
@@ -285,7 +287,9 @@ function Vender() {
         <li>
           Tocá <strong>Continuar</strong>. Ahí podés cambiar cantidades o hacer un precio especial, y elegís si la venta
           fue <strong>pagada</strong> (con qué medio de pago) o <strong>fiada</strong> (queda debiendo; hay que poner a
-          quién).
+          quién). Si pagó con dos medios (por ejemplo, una parte en efectivo y otra con Mercado Pago), tocá{' '}
+          <strong>&quot;Pagó con dos medios&quot;</strong> y poné cuánto con cada uno. Si fiás pero deja algo, ponelo en{' '}
+          <strong>&quot;¿Dejó algo ahora?&quot;</strong>.
         </li>
         <li>
           Si querés, poné el cliente y su celular, un descuento o una nota, y tocá <strong>Crear venta</strong>.
@@ -348,6 +352,44 @@ function Fiados() {
   )
 }
 
+function Clientes() {
+  return (
+    <>
+      <p>
+        Cada vez que cargás una venta con el nombre del cliente, queda guardado en <Ir to="/clientes">Clientes</Ir> (no
+        se duplica aunque lo escribas con otras mayúsculas). La próxima vez, al empezar a escribir el nombre, el sistema
+        te lo sugiere y completa su celular.
+      </p>
+      <p>
+        Tocando un cliente ves cuánto compró, cuántas veces, si debe algo y el historial de compras, con un botón para
+        escribirle por WhatsApp.
+      </p>
+    </>
+  )
+}
+
+function Turno() {
+  return (
+    <>
+      <p>Es el arqueo del efectivo, como en Treinta. Se hace desde el Inicio, en el cuadro de la caja.</p>
+      <Pasos>
+        <li>
+          <strong>Al abrir el local:</strong> tocá Abrir caja, contá la plata del cajón y escribila.
+        </li>
+        <li>Durante el día vendés y cargás gastos como siempre.</li>
+        <li>
+          <strong>Al cerrar:</strong> tocá Cerrar caja. Vas a ver el resumen del turno (ventas por medio de pago, fiado
+          y gastos) y cuánto efectivo tendría que haber. Contá el cajón y escribilo.
+        </li>
+      </Pasos>
+      <p>
+        Si sobra o falta plata, el sistema lo anota en la caja como &quot;Diferencia de caja&quot; para que los saldos
+        coincidan con la realidad. En Caja queda el historial de aperturas y cierres.
+      </p>
+    </>
+  )
+}
+
 function Stock() {
   const { encargado, dueno } = useApp()
   return (
@@ -369,9 +411,9 @@ function Stock() {
         )}
         {dueno && (
           <li>
-            <strong>Nuevo producto:</strong> con costo, precio, stock inicial de cada local y stock mínimo (el mismo
-            para los dos locales). Tocando el nombre de un producto lo editás, lo pausás y ves su historial de
-            movimientos.
+            <strong>Nuevo producto:</strong> con foto (sacala con el celular o elegila de la galería; aparece en la
+            grilla de Nueva venta), costo, precio, stock inicial de cada local y stock mínimo (el mismo para los dos
+            locales). Tocando el nombre de un producto lo editás, lo pausás y ves su historial de movimientos.
           </li>
         )}
       </ul>
@@ -529,6 +571,9 @@ function Finanzas() {
         <strong>Cada local:</strong> lo que deja cada uno después de su mercadería, comisiones, gastos fijos y
         variables. Sirve para ver si un local tira para arriba y el otro para abajo. Los gastos generales y tu sueldo se
         restan al final, en el resultado del negocio.
+      </p>
+      <p>
+        <strong>Ventas por empleado:</strong> cuánto vendió cada uno en el período, cuántas ventas y el ticket promedio.
       </p>
       <p>
         <strong>Rentabilidad por producto:</strong> cuánto dejó cada producto en el mes, ya descontado su costo, la

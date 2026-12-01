@@ -105,6 +105,7 @@ const DB_ERRORS = {
   libre_sin_concepto: 'Escribí qué se vendió.',
   fiado_invalido: 'Esa venta ya no está fiada.',
   cobro_invalido: 'El cobro tiene que ser mayor que cero y no más de lo que se debe.',
+  pagos_invalidos: 'Los pagos tienen que sumar el total de la venta (si fiaste, menos que el total).',
 }
 export const dbErrorMessage = (error) => {
   const key = Object.keys(DB_ERRORS).find((k) => String(error?.message ?? '').includes(k))
@@ -129,7 +130,24 @@ const filtroLocal = (sucursal, col, params) =>
 const primerDiaMes = () => mes() + '-01'
 
 const PRODUCTO =
-  'p.id, p.codigo, p.nombre, p.categoria, p.presentacion, p.precio, p.stock_minimo, p.proveedor_id, p.activo'
+  'p.id, p.codigo, p.nombre, p.categoria, p.presentacion, p.precio, p.stock_minimo, p.proveedor_id, p.activo, p.foto'
+/** Foto: URL https de Vercel Blob (o una imagen chica embebida cuando no hay Blob, en pruebas). */
+const foto = (value) => {
+  const f = String(value ?? '')
+  if (!f) return ''
+  if (/^https:\/\/[^\s"'<>]+$/.test(f) && f.length <= 500) return f
+  if (/^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(f) && f.length <= 150_000) return f
+  return fail('invalido', 'Revisá la foto.')
+}
+/** Efectivo que debería haber en la caja de un local según lo cargado. */
+const saldoEfectivo = async (sql, sucursal) =>
+  (
+    await sql.query(
+      `select coalesce(sum(case when tipo = 'ingreso' then monto else -monto end), 0)::int as saldo
+         from caja where sucursal_id = $1 and cuenta = 'efectivo'`,
+      [sucursal],
+    )
+  )[0].saldo
 /** Stock de cada producto por local ({ sucursalId: cantidad }) y en el local elegido (o la suma). */
 const STOCKS = `coalesce((select json_object_agg(e.sucursal_id, e.cantidad) from existencias e where e.producto_id = p.id), '{}') as stocks`
 const stockEn = (sucursal, params) =>
@@ -139,6 +157,64 @@ const stockEn = (sucursal, params) =>
         [...params, sucursal],
       ]
     : ['coalesce((select sum(cantidad) from existencias where producto_id = p.id), 0)::int', params]
+
+/** Si lo contado no coincide con el sistema, se anota la diferencia en la caja (sobrante o faltante). */
+async function ajustarDiferencia(sql, sucursal, usuario, diferencia, cuando) {
+  if (!diferencia) return
+  await sql.query(
+    `insert into caja (sucursal_id, fecha, tipo, cuenta, monto, categoria, descripcion, usuario_id)
+     values ($1, $2, $3, 'efectivo', $4, 'diferencia_caja', $5, $6)`,
+    [
+      sucursal,
+      hoy(),
+      diferencia > 0 ? 'ingreso' : 'egreso',
+      Math.abs(diferencia),
+      `${diferencia > 0 ? 'Sobrante' : 'Faltante'} de efectivo ${cuando}`,
+      usuario.id,
+    ],
+  )
+}
+
+/** Lo que pasó en un turno: ventas por medio de pago, cobros de fiados, gastos y el efectivo esperado. */
+async function resumenTurno(sql, turno) {
+  const hasta = turno.cerrado_at ?? new Date().toISOString()
+  const [porMedio, [mov], [ventas]] = await Promise.all([
+    sql.query(
+      `select medio, sum(monto)::int as total from (
+         select v.medio_nombre as medio, v.total as monto from ventas v
+          where v.sucursal_id = $1 and v.estado = 'ok' and v.created_at >= $2 and v.created_at <= $3
+            and v.estado_pago = 'pagada' and not exists (select 1 from cobros k where k.venta_id = v.id)
+         union all
+         select k.medio_nombre, k.monto from cobros k join ventas v on v.id = k.venta_id
+          where k.sucursal_id = $1 and v.estado = 'ok' and k.created_at >= $2 and k.created_at <= $3
+       ) x group by medio order by 2 desc`,
+      [turno.sucursal_id, turno.abierto_at, hasta],
+    ),
+    sql.query(
+      `select coalesce(sum(monto) filter (where cuenta = 'efectivo' and tipo = 'ingreso' and categoria <> 'diferencia_caja'), 0)::int as entro,
+              coalesce(sum(monto) filter (where cuenta = 'efectivo' and tipo = 'egreso' and categoria <> 'diferencia_caja'), 0)::int as salio,
+              coalesce(sum(monto) filter (where tipo = 'egreso' and categoria not in ('retiro', 'diferencia_caja')), 0)::int as gastos
+         from caja where sucursal_id = $1 and created_at >= $2 and created_at <= $3`,
+      [turno.sucursal_id, turno.abierto_at, hasta],
+    ),
+    sql.query(
+      `select count(*)::int as cantidad, coalesce(sum(total), 0)::int as total,
+              coalesce(sum(total) filter (where estado_pago = 'fiada'), 0)::int as fiado
+         from ventas where sucursal_id = $1 and estado = 'ok' and created_at >= $2 and created_at <= $3`,
+      [turno.sucursal_id, turno.abierto_at, hasta],
+    ),
+  ])
+  return {
+    ...turno,
+    porMedio,
+    ventas: ventas.total,
+    cantidad: ventas.cantidad,
+    fiado: ventas.fiado,
+    gastos: mov.gastos,
+    efectivoEntro: mov.entro,
+    efectivoSalio: mov.salio,
+  }
+}
 
 export const ACTIONS = {
   // ---------- Datos base que usan todas las pantallas ----------
@@ -226,6 +302,7 @@ export const ACTIONS = {
         precio: int(p?.precio ?? 0, { what: 'el precio' }),
         stock_minimo: int(p?.stock_minimo ?? 0, { max: 100000, what: 'el stock mínimo' }),
         proveedor_id: optUuid(p?.proveedor_id),
+        foto: foto(p?.foto),
         activo: p?.activo !== false,
       }
       const keys = Object.keys(row)
@@ -360,7 +437,13 @@ export const ACTIONS = {
         telefono: text(v.telefono, 30).replace(/[^\d+ ]/g, ''),
         nota: text(v.nota, 200),
         fiada,
-        medio_pago_id: fiada ? null : uuid(v.medioPagoId, 'el medio de pago'),
+        // Pagos mixtos (o lo que paga al fiar): [{ medioPagoId, monto }]. Si no, un solo medio para todo.
+        pagos: (Array.isArray(v.pagos) ? v.pagos : []).slice(0, 5).map((x) => ({
+          medio_pago_id: uuid(x.medioPagoId, 'el medio de pago'),
+          monto: int(x.monto, { min: 1, what: 'el monto de cada pago' }),
+        })),
+        medio_pago_id:
+          fiada || (Array.isArray(v.pagos) && v.pagos.length) ? null : uuid(v.medioPagoId, 'el medio de pago'),
         descuento: int(v.descuento ?? 0, { what: 'el descuento' }),
         usuario_id: usuario.id,
         // Ítem libre (sin producto del stock): concepto y precio. Solo el dueño puede ponerle costo.
@@ -784,7 +867,7 @@ export const ACTIONS = {
           sql.query('select sueldo_dueno from ajustes where id = 1'),
           sql.query(
             `select coalesce(sum(monto) filter (where categoria = 'gasto_variable'), 0)::int as variables,
-                  coalesce(sum(monto) filter (where categoria = 'otro_egreso'), 0)::int as otros
+                  coalesce(sum(monto) filter (where categoria in ('otro_egreso', 'diferencia_caja')), 0)::int as otros
              from caja where tipo = 'egreso' and fecha >= $1 and fecha < $2${fc}`,
             pc,
           ),
@@ -828,7 +911,7 @@ export const ACTIONS = {
                   coalesce(v.cantidad, 0)::int as cantidad,
                   coalesce((select sum(monto) from gastos_fijos g where g.activo and g.sucursal_id = s.id), 0)::int as fijos,
                   coalesce((select sum(monto) from caja c where c.sucursal_id = s.id and c.tipo = 'egreso'
-                             and c.categoria in ('gasto_variable', 'otro_egreso') and c.fecha >= $1 and c.fecha < $2), 0)::int as variables
+                             and c.categoria in ('gasto_variable', 'otro_egreso', 'diferencia_caja') and c.fecha >= $1 and c.fecha < $2), 0)::int as variables
              from sucursales s
              left join (select sucursal_id, sum(total) as ventas, sum(costo) as costo, sum(comision) as comision, count(*) as cantidad
                           from ventas where estado = 'ok' and fecha >= $1 and fecha < $2 group by sucursal_id) v
@@ -844,6 +927,16 @@ export const ACTIONS = {
       const sueldo = sucursal ? 0 : parte(ajustes.sueldo_dueno)
       // En un local: sus gastos fijos, sin sueldo del dueño ni gastos generales. En el total: todo.
       const fijosMes = fijosPeriodo + sueldo
+      // Reporte por empleado: quién vendió cuánto en el período.
+      const porEmpleado = await sql.query(
+        `select coalesce(u.nombre, 'Sin usuario') as nombre, u.rol, count(*)::int as cantidad,
+                coalesce(sum(v.total), 0)::int as total,
+                coalesce(sum((select sum(i.cantidad) from venta_items i where i.venta_id = v.id)), 0)::int as unidades
+           from ventas v left join usuarios u on u.id = v.usuario_id
+          where v.estado = 'ok' and v.fecha >= $1 and v.fecha < $2${fv}
+          group by u.id, u.nombre, u.rol order by 4 desc`,
+        pv,
+      )
       const [porCobrar] = await sql.query(
         `select coalesce(sum(v.total - coalesce((select sum(monto) from cobros c where c.venta_id = v.id), 0)), 0)::int as total
            from ventas v where v.estado = 'ok' and v.estado_pago = 'fiada'${sucursal ? ' and v.sucursal_id = $1' : ''}`,
@@ -863,6 +956,7 @@ export const ACTIONS = {
         gastosGenerales: sucursal ? 0 : parte(fijos.generales),
         sueldoDueno: sueldo,
         porCobrar: porCobrar.total,
+        porEmpleado,
         gastosVariables: variables.variables,
         otrosEgresos: variables.otros,
         resumen: resumenPeriodo({
@@ -883,6 +977,168 @@ export const ACTIONS = {
         stock: { costo: Number(stock.costo), venta: Number(stock.venta), unidades: stock.unidades },
         dias,
       }
+    },
+  },
+
+  // ---------- Clientes ----------
+  /** Lista de clientes con lo que compraron y lo que deben. La usan todos (para buscar al vender y cobrar). */
+  clientes: {
+    rol: 'todos',
+    async run(body, { sql, usuario }) {
+      const [filtro, params] = filtroLocal(alcance(body, usuario), 'v.sucursal_id', [])
+      return sql.query(
+        `select c.id, c.nombre, c.telefono, c.notas,
+                count(v.id)::int as compras, coalesce(sum(v.total), 0)::int as total, max(v.fecha) as ultima,
+                coalesce(sum(v.total - coalesce((select sum(monto) from cobros k where k.venta_id = v.id), 0))
+                         filter (where v.estado_pago = 'fiada'), 0)::int as debe
+           from clientes c
+           left join ventas v on v.cliente_id = c.id and v.estado = 'ok'${filtro}
+          group by c.id order by max(v.created_at) desc nulls last, lower(c.nombre)`,
+        params,
+      )
+    },
+  },
+  /** Ficha de un cliente: sus compras (del local, o de todos para el dueño). */
+  cliente: {
+    rol: 'todos',
+    async run(body, { sql, usuario }) {
+      const id = uuid(body.id, 'el cliente')
+      const [filtro, params] = filtroLocal(alcance(body, usuario), 'v.sucursal_id', [id])
+      const [ficha] = await sql.query('select id, nombre, telefono, notas from clientes where id = $1', [id])
+      if (!ficha) fail('no_existe', 'Ese cliente ya no existe.', 404)
+      const compras = await sql.query(
+        `select v.id, v.numero, v.fecha, v.total, v.medio_nombre, v.estado, v.estado_pago, s.nombre as sucursal,
+                coalesce((select sum(monto) from cobros k where k.venta_id = v.id), 0)::int as cobrado,
+                (select json_agg(json_build_object('nombre', i.nombre, 'cantidad', i.cantidad) order by i.id)
+                   from venta_items i where i.venta_id = v.id) as items
+           from ventas v join sucursales s on s.id = v.sucursal_id
+          where v.cliente_id = $1${filtro} order by v.fecha desc, v.numero desc limit 200`,
+        params,
+      )
+      return { ...ficha, compras }
+    },
+  },
+  guardarCliente: {
+    rol: 'encargado',
+    async run({ cliente: c }, { sql }) {
+      const values = [
+        required(c?.nombre, 'el nombre', 80),
+        text(c?.telefono, 30).replace(/[^\d+ ]/g, ''),
+        text(c?.notas, 300),
+      ]
+      if (c?.id) {
+        const [row] = await sql.query(
+          'update clientes set nombre = $2, telefono = $3, notas = $4 where id = $1 returning id',
+          [uuid(c.id), ...values],
+        )
+        // Las ventas guardan el nombre que tenían: se actualiza para que la lista de fiados lo muestre igual.
+        if (row) await sql.query('update ventas set cliente = $2 where cliente_id = $1', [row.id, values[0]])
+        return row ?? fail('no_existe', 'Ese cliente ya no existe.', 404)
+      }
+      const [row] = await sql.query(
+        'insert into clientes (nombre, telefono, notas) values ($1, $2, $3) returning id',
+        values,
+      )
+      return row
+    },
+  },
+
+  // ---------- Fotos de productos ----------
+  /**
+   * Sube la foto de un producto (ya achicada en el navegador a ~600 px, WebP o JPEG) a Vercel Blob y devuelve su
+   * URL. Sin Blob configurado (pruebas en la compu), devuelve la imagen embebida.
+   */
+  subirFoto: {
+    rol: 'dueno',
+    async run({ imagen }, { usuario }) {
+      const data = String(imagen ?? '')
+      const m = /^data:image\/(webp|jpeg|png);base64,([A-Za-z0-9+/=]+)$/.exec(data)
+      if (!m) fail('invalido', 'No se pudo leer la foto.')
+      const bytes = Buffer.from(m[2], 'base64')
+      if (bytes.length > 400_000) fail('invalido', 'La foto es muy pesada. Probá con otra.')
+      const token = process.env.BLOB_READ_WRITE_TOKEN
+      if (!token) return { url: foto(data) }
+      const { put } = await import('@vercel/blob')
+      const ext = m[1] === 'jpeg' ? 'jpg' : m[1]
+      const blob = await put(`productos/${usuario.id.slice(0, 8)}-${Date.now()}.${ext}`, bytes, {
+        access: 'public',
+        contentType: `image/${m[1]}`,
+        addRandomSuffix: true,
+        token,
+      })
+      return { url: blob.url }
+    },
+  },
+
+  // ---------- Abrir y cerrar caja (arqueo del efectivo) ----------
+  /** Turno abierto del local (si hay) con el resumen de lo que pasó desde que se abrió. */
+  turno: {
+    rol: 'todos',
+    async run(body, { sql, usuario }) {
+      const sucursal = esDueno(usuario) ? optUuid(body?.sucursalId) : usuario.sucursal_id
+      if (!sucursal) return { turno: null, ultimo: null, esperado: null }
+      const [[turno], [ultimo]] = await Promise.all([
+        sql.query(
+          `select t.*, u.nombre as abrio from turnos_caja t left join usuarios u on u.id = t.abierto_por
+            where t.sucursal_id = $1 and t.cerrado_at is null`,
+          [sucursal],
+        ),
+        sql.query(
+          `select t.id, t.cerrado_at, t.esperado, t.contado, u.nombre as cerro from turnos_caja t
+             left join usuarios u on u.id = t.cerrado_por
+            where t.sucursal_id = $1 and t.cerrado_at is not null order by t.cerrado_at desc limit 1`,
+          [sucursal],
+        ),
+      ])
+      const esperado = await saldoEfectivo(sql, sucursal)
+      return { turno: turno ? await resumenTurno(sql, turno) : null, ultimo: ultimo ?? null, esperado }
+    },
+  },
+  abrirCaja: {
+    rol: 'todos',
+    async run(body, { sql, usuario }) {
+      const sucursal = local(body, usuario)
+      const contado = int(body.contado, { what: 'el efectivo contado' })
+      const esperado = await saldoEfectivo(sql, sucursal)
+      const [turno] = await sql.query(
+        `insert into turnos_caja (sucursal_id, abierto_por, inicial, esperado_apertura)
+         select $1, $2, $3, $4 where not exists (select 1 from turnos_caja where sucursal_id = $1 and cerrado_at is null)
+         returning id`,
+        [sucursal, usuario.id, contado, esperado],
+      )
+      if (!turno) fail('caja_abierta', 'La caja de este local ya está abierta.')
+      await ajustarDiferencia(sql, sucursal, usuario, contado - esperado, 'al abrir la caja')
+      return turno
+    },
+  },
+  cerrarCaja: {
+    rol: 'todos',
+    async run(body, { sql, usuario }) {
+      const sucursal = local(body, usuario)
+      const contado = int(body.contado, { what: 'el efectivo contado' })
+      const esperado = await saldoEfectivo(sql, sucursal)
+      const [turno] = await sql.query(
+        `update turnos_caja set cerrado_por = $2, cerrado_at = now(), esperado = $3, contado = $4, nota = $5
+          where sucursal_id = $1 and cerrado_at is null returning *`,
+        [sucursal, usuario.id, esperado, contado, text(body.nota, 200)],
+      )
+      if (!turno) fail('caja_cerrada', 'La caja de este local no está abierta.')
+      await ajustarDiferencia(sql, sucursal, usuario, contado - esperado, 'al cerrar la caja')
+      return { ...(await resumenTurno(sql, turno)), diferencia: contado - esperado }
+    },
+  },
+  turnos: {
+    rol: 'encargado',
+    async run(body, { sql, usuario }) {
+      const [filtro, params] = filtroLocal(alcance(body, usuario), 't.sucursal_id', [])
+      return sql.query(
+        `select t.id, t.abierto_at, t.cerrado_at, t.inicial, t.esperado_apertura, t.esperado, t.contado, t.nota,
+                s.nombre as sucursal, a.nombre as abrio, c.nombre as cerro
+           from turnos_caja t join sucursales s on s.id = t.sucursal_id
+           left join usuarios a on a.id = t.abierto_por left join usuarios c on c.id = t.cerrado_por
+          where true${filtro} order by t.abierto_at desc limit 60`,
+        params,
+      )
     },
   },
 

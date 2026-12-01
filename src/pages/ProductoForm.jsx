@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router-dom'
 import { useApp, useData } from '../lib/app.jsx'
 import { day, money, percent } from '../lib/format.js'
+import { call } from '../lib/api.js'
+import { achicarFoto } from '../lib/imagen.js'
 import {
   Field,
   MoneyInput,
@@ -15,6 +17,7 @@ import {
 } from '../components/ui.jsx'
 
 const EMPTY = {
+  foto: '',
   nombre: '',
   codigo: '',
   categoria: '',
@@ -93,6 +96,7 @@ export default function ProductoForm() {
       <form onSubmit={onSubmit} noValidate>
         <div className="grid gap-4 lg:grid-cols-2">
           <section className={`${cardClass} space-y-5 p-5`}>
+            <Foto value={values.foto} onChange={set('foto')} />
             <Field id="nombre" label="Nombre" error={errorOf('nombre')}>
               <input
                 id="nombre"
@@ -246,5 +250,52 @@ function Movimientos({ productoId }) {
         </table>
       </div>
     </section>
+  )
+}
+
+/** Foto del producto: se saca o se elige, se achica en el celular y se sube. Se ve en la grilla de ventas. */
+function Foto({ value, onChange }) {
+  const { notify } = useApp()
+  const [subiendo, setSubiendo] = useState(false)
+  async function elegir(event) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    setSubiendo(true)
+    try {
+      const imagen = await achicarFoto(file)
+      const { url } = await call('subirFoto', { imagen })
+      onChange(url)
+    } catch (error) {
+      notify(error.message, 'error')
+    } finally {
+      setSubiendo(false)
+    }
+  }
+  return (
+    <div className="flex items-center gap-4">
+      {value ? (
+        <img src={value} alt="Foto del producto" className="size-24 shrink-0 rounded-md bg-paper-2 object-cover" />
+      ) : (
+        <span className="grid size-24 shrink-0 place-items-center rounded-md border border-dashed border-ink/30 text-center text-xs text-mute-ink">
+          Sin foto
+        </span>
+      )}
+      <div className="flex flex-col items-start gap-1">
+        <label className="btn min-h-11 cursor-pointer border border-ink/30 px-4 text-ink hover:border-ink">
+          {subiendo ? 'Subiendo…' : value ? 'Cambiar foto' : 'Agregar foto'}
+          <input type="file" accept="image/*" className="sr-only" onChange={elegir} disabled={subiendo} />
+        </label>
+        {value && (
+          <button
+            type="button"
+            onClick={() => onChange('')}
+            className="min-h-11 text-sm text-mute-ink underline underline-offset-4"
+          >
+            Quitar foto
+          </button>
+        )}
+      </div>
+    </div>
   )
 }

@@ -6,7 +6,7 @@ No es una tienda ni una caja registradora: las ventas se cargan a mano y el sist
 
 ## Qué hace
 
-La carga de ventas copia el recorrido de **Treinta** (la app que usaban): grilla de productos → canasta → pagada o fiada → comprobante por WhatsApp. También hay **venta libre** (solo valor y concepto) y **fiados** con cobros parciales y recordatorio por WhatsApp. Finanzas, Caja y Ventas se ven por **día, semana o mes** (los gastos fijos mensuales se reparten por día).
+La carga de ventas copia el recorrido de **Treinta** (la app que usaban): grilla de productos → canasta → pagada o fiada → comprobante por WhatsApp. También hay **venta libre** (solo valor y concepto), **pagos mixtos** (dos medios en una venta), **fiados** con entrega y cobros parciales y recordatorio por WhatsApp, **clientes** guardados con historial, **fotos de productos** (Vercel Blob, variable `BLOB_READ_WRITE_TOKEN`), **abrir y cerrar caja** con arqueo del efectivo y **ventas por empleado**. Finanzas, Caja y Ventas se ven por **día, semana o mes** (los gastos fijos mensuales se reparten por día).
 
 Funciona para **dos locales** (o más): cada uno tiene su stock, su caja y sus gastos fijos; los productos y los precios son los mismos. El dueño elige arriba con qué local trabaja o ve "Todos los locales".
 

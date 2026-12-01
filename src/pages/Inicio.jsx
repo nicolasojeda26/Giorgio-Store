@@ -4,6 +4,7 @@ import { CircleAlert, Minus, Plus, TriangleAlert } from 'lucide-react'
 import { useApp, useData } from '../lib/app.jsx'
 import { day, delPeriodo, money, percent, periodoHoy, today } from '../lib/format.js'
 import { Chips, Stat, cardClass } from '../components/ui.jsx'
+import CajaDelDia from '../components/CajaDelDia.jsx'
 
 const PERIODOS = [
   { value: 'dia', label: 'Hoy' },
@@ -94,6 +95,8 @@ export default function Inicio() {
           )}
         </div>
       </section>
+
+      <CajaDelDia />
 
       {dueno ? (
         <section aria-label="Resultado" className="mt-4 grid gap-3 sm:grid-cols-2">

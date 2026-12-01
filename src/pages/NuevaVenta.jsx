@@ -64,6 +64,15 @@ export default function NuevaVenta() {
   const [detalle, setDetalle] = useState({
     estado: 'pagada',
     medioId: medios[0]?.id ?? '',
+    // Pago mixto: dos medios (por ejemplo, parte en efectivo y parte con Mercado Pago).
+    mixto: false,
+    pagos: [
+      { medioId: medios[0]?.id ?? '', monto: '' },
+      { medioId: medios[1]?.id ?? medios[0]?.id ?? '', monto: '' },
+    ],
+    // Al fiar, lo que deja ahora (seña o entrega).
+    entrega: '',
+    entregaMedioId: medios[0]?.id ?? '',
     cliente: '',
     telefono: '',
     fecha: today(),
@@ -85,6 +94,23 @@ export default function NuevaVenta() {
   const total = Math.max(subtotal - (Number(detalle.descuento) || 0), 0)
   const fiada = detalle.estado === 'fiada'
   const medio = medios.find((m) => m.id === detalle.medioId)
+  // Pagos que se mandan: los dos del pago mixto (el segundo completa el total si se deja vacío) o la entrega al fiar.
+  const primerMonto = Number(detalle.pagos[0].monto) || 0
+  const pagos = fiada
+    ? Number(detalle.entrega) > 0
+      ? [{ medioId: detalle.entregaMedioId, monto: Number(detalle.entrega) }]
+      : []
+    : detalle.mixto
+      ? [
+          { medioId: detalle.pagos[0].medioId, monto: primerMonto },
+          {
+            medioId: detalle.pagos[1].medioId,
+            monto: detalle.pagos[1].monto === '' ? Math.max(total - primerMonto, 0) : Number(detalle.pagos[1].monto),
+          },
+        ].filter((x) => x.monto > 0)
+      : []
+  const pagado = pagos.reduce((s, x) => s + x.monto, 0)
+  const { data: clientes } = useData('clientes')
 
   const cantidadDe = (id) => canasta.find((i) => i.productoId === id)?.cantidad ?? 0
   const cambiar = (p, delta) =>
@@ -115,14 +141,18 @@ export default function NuevaVenta() {
     event.preventDefault()
     setError(null)
     if (fiada && !detalle.cliente.trim()) return setError('Para fiar, escribí a quién (el nombre del cliente).')
-    if (!fiada && !detalle.medioId) return setError('Elegí el medio de pago.')
+    if (!fiada && !detalle.mixto && !detalle.medioId) return setError('Elegí el medio de pago.')
+    if (!fiada && detalle.mixto && pagado !== total)
+      return setError(`Los dos pagos tienen que sumar ${money(total)} (suman ${money(pagado)}).`)
+    if (fiada && pagado >= total) return setError('Si pagó todo, marcala como pagada.')
     if ((Number(detalle.descuento) || 0) > subtotal) return setError('El descuento no puede ser mayor que el total.')
     setSaving(true)
     const { ok, result } = await run('registrarVenta', {
       venta: {
         sucursalId: local,
         fiada,
-        medioPagoId: fiada ? null : detalle.medioId,
+        medioPagoId: fiada || pagos.length ? null : detalle.medioId,
+        pagos: pagos.map((x) => ({ medioPagoId: x.medioId, monto: x.monto })),
         cliente: detalle.cliente,
         telefono: detalle.telefono,
         fecha: detalle.fecha,
@@ -137,7 +167,22 @@ export default function NuevaVenta() {
     })
     setSaving(false)
     if (!ok) return
-    setHecha({ ...result, items, subtotal, total, detalle, medio: fiada ? null : medio?.nombre, local })
+    const nombreMedio = (id) => medios.find((m) => m.id === id)?.nombre ?? ''
+    setHecha({
+      ...result,
+      items,
+      subtotal,
+      total,
+      detalle,
+      local,
+      pagado,
+      medio: fiada
+        ? null
+        : pagos.length
+          ? pagos.map((x) => `${nombreMedio(x.medioId)} ${money(x.monto)}`).join(' + ')
+          : medio?.nombre,
+      entregaMedio: fiada && pagos.length ? nombreMedio(pagos[0].medioId) : null,
+    })
     setPaso('listo')
     window.scrollTo({ top: 0 })
   }
@@ -148,6 +193,9 @@ export default function NuevaVenta() {
     setDetalle((prev) => ({
       ...prev,
       estado: 'pagada',
+      mixto: false,
+      pagos: prev.pagos.map((x) => ({ ...x, monto: '' })),
+      entrega: '',
       cliente: '',
       telefono: '',
       descuento: '',
@@ -301,7 +349,7 @@ export default function NuevaVenta() {
                   />
                 </div>
               </div>
-              {!fiada && (
+              {!fiada && !detalle.mixto && (
                 <div>
                   <p className="text-[0.9375rem] font-semibold">Medio de pago</p>
                   <div className="mt-2">
@@ -314,16 +362,57 @@ export default function NuevaVenta() {
                   </div>
                 </div>
               )}
+              {!fiada && medios.length > 1 && (
+                <PagoMixto detalle={detalle} setDetalle={setDetalle} medios={medios} total={total} pagado={pagado} />
+              )}
+              {fiada && (
+                <div className="grid gap-5 sm:grid-cols-2">
+                  <Field id="entrega" label="¿Dejó algo ahora?" optional hint="Lo que paga hoy. El resto queda fiado.">
+                    <MoneyInput id="entrega" value={detalle.entrega} onChange={setD('entrega')} />
+                  </Field>
+                  {Number(detalle.entrega) > 0 && (
+                    <Field id="entrega-medio" label="Con qué pagó">
+                      <select
+                        id="entrega-medio"
+                        value={detalle.entregaMedioId}
+                        onChange={(e) => setD('entregaMedioId')(e.target.value)}
+                        className={selectClass}
+                      >
+                        {medios.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.nombre}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  )}
+                </div>
+              )}
               <div className="grid gap-5 sm:grid-cols-2">
                 <Field id="cliente" label="Cliente" optional={!fiada} hint={fiada ? 'A quién le fiaste.' : undefined}>
                   <input
                     id="cliente"
                     maxLength={80}
                     autoComplete="off"
+                    list="clientes-guardados"
                     value={detalle.cliente}
-                    onChange={(e) => setD('cliente')(e.target.value)}
+                    onChange={(e) => {
+                      const nombre = e.target.value
+                      // Si elige un cliente guardado, se completa su celular.
+                      const c = (clientes ?? []).find((x) => x.nombre.toLowerCase() === nombre.trim().toLowerCase())
+                      setDetalle((prev) => ({
+                        ...prev,
+                        cliente: nombre,
+                        telefono: c?.telefono && !prev.telefono ? c.telefono : prev.telefono,
+                      }))
+                    }}
                     className={inputClass}
                   />
+                  <datalist id="clientes-guardados">
+                    {(clientes ?? []).map((c) => (
+                      <option key={c.id} value={c.nombre} />
+                    ))}
+                  </datalist>
                 </Field>
                 <Field id="telefono" label="Celular del cliente" optional hint="Para mandarle el comprobante.">
                   <input
@@ -366,6 +455,8 @@ export default function NuevaVenta() {
           </div>
 
           <Resumen
+            pagos={pagos}
+            medios={medios}
             subtotal={subtotal}
             total={total}
             descuento={Number(detalle.descuento) || 0}
@@ -452,12 +543,21 @@ function Grilla({ productos, cargando, cantidadDe, cambiar }) {
                   className="flex flex-1 flex-col items-stretch gap-2 p-3 text-left"
                 >
                   <span className="sr-only">Agregar </span>
-                  <span
-                    aria-hidden="true"
-                    className="grid aspect-[4/3] place-items-center rounded-[3px] bg-ink font-display text-[2rem] uppercase text-gold"
-                  >
-                    {p.nombre.trim().charAt(0)}
-                  </span>
+                  {p.foto ? (
+                    <img
+                      src={p.foto}
+                      alt=""
+                      loading="lazy"
+                      className="aspect-[4/3] w-full rounded-[3px] bg-paper-2 object-cover"
+                    />
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="grid aspect-[4/3] place-items-center rounded-[3px] bg-ink font-display text-[2rem] uppercase text-gold"
+                    >
+                      {p.nombre.trim().charAt(0)}
+                    </span>
+                  )}
                   <span className="line-clamp-2 min-h-[2.5rem] text-[0.9375rem] font-semibold leading-tight">
                     {p.nombre}
                   </span>
@@ -570,9 +670,86 @@ function Canasta({ items, libre, local, onCantidad, onPrecio }) {
   )
 }
 
-function Resumen({ subtotal, total, descuento, fiada, medio, items, productos, error, saving }) {
+/** Pagar con dos medios: el segundo completa lo que falta. */
+function PagoMixto({ detalle, setDetalle, medios, total, pagado }) {
+  const setPago = (index, campo, valor) =>
+    setDetalle((prev) => ({
+      ...prev,
+      pagos: prev.pagos.map((x, n) => (n === index ? { ...x, [campo]: valor } : x)),
+    }))
+  const falta = total - pagado
+  return (
+    <div>
+      <button
+        type="button"
+        aria-pressed={detalle.mixto}
+        onClick={() => setDetalle((prev) => ({ ...prev, mixto: !prev.mixto }))}
+        className="min-h-11 text-sm font-semibold underline underline-offset-4"
+      >
+        {detalle.mixto ? 'Pagar con un solo medio' : 'Pagó con dos medios (pago mixto)'}
+      </button>
+      {detalle.mixto && (
+        <div className="mt-3 space-y-3">
+          {detalle.pagos.map((x, n) => (
+            <div key={n} className="grid grid-cols-[minmax(0,1fr)_9rem] gap-3">
+              <div>
+                <label htmlFor={`pago-medio-${n}`} className="sr-only">
+                  Medio del pago {n + 1}
+                </label>
+                <select
+                  id={`pago-medio-${n}`}
+                  value={x.medioId}
+                  onChange={(e) => setPago(n, 'medioId', e.target.value)}
+                  className={selectClass}
+                >
+                  {medios.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor={`pago-monto-${n}`} className="sr-only">
+                  Monto del pago {n + 1}
+                </label>
+                <MoneyInput id={`pago-monto-${n}`} value={x.monto} onChange={(v) => setPago(n, 'monto', v)} />
+              </div>
+            </div>
+          ))}
+          <p className={`text-sm ${falta === 0 ? 'text-ok' : 'text-danger'}`} aria-live="polite">
+            {falta === 0
+              ? 'Los pagos cubren el total.'
+              : falta > 0
+                ? `Falta ${money(falta)}.`
+                : `Se pasa por ${money(-falta)}.`}{' '}
+            {detalle.pagos[1].monto === '' && falta === 0 && 'El segundo pago se completa solo.'}
+          </p>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Resumen({ pagos, medios, subtotal, total, descuento, fiada, medio, items, productos, error, saving }) {
   const { dueno, inicio } = useApp()
-  const comision = dueno && !fiada ? descuentoMedio(total, medio, inicio.ajustes.iva_comision).total : 0
+  const iva = inicio.ajustes.iva_comision
+  const comision = !dueno
+    ? 0
+    : pagos.length
+      ? pagos.reduce(
+          (s, x) =>
+            s +
+            descuentoMedio(
+              x.monto,
+              medios.find((m) => m.id === x.medioId),
+              iva,
+            ).total,
+          0,
+        )
+      : fiada
+        ? 0
+        : descuentoMedio(total, medio, iva).total
   const costo = items.reduce(
     (s, i) => s + (productos.find((p) => p.id === i.productoId)?.costo ?? 0) * (Number(i.cantidad) || 0),
     0,
@@ -594,12 +771,18 @@ function Resumen({ subtotal, total, descuento, fiada, medio, items, productos, e
           <dt className="font-semibold">Total</dt>
           <dd className="price text-[2.25rem] text-gold">{money(total)}</dd>
         </div>
-        {fiada && <p className="text-sm text-mute">Queda como fiado: se cobra después desde Fiados.</p>}
+        {fiada && (
+          <p className="text-sm text-mute">
+            {pagos.length
+              ? `Deja ${money(pagos[0].monto)} y quedan fiados ${money(total - pagos[0].monto)}.`
+              : 'Queda como fiado: se cobra después desde Fiados.'}
+          </p>
+        )}
         {dueno && total > 0 && (
           <>
-            {!fiada && (
+            {comision > 0 && (
               <div className="flex justify-between">
-                <dt className="text-mute">Comisión {medio?.nombre}</dt>
+                <dt className="text-mute">Comisión {pagos.length ? 'de los medios' : medio?.nombre}</dt>
                 <dd className="tabular-nums">−{money(comision)}</dd>
               </div>
             )}
@@ -637,7 +820,11 @@ function Listo({ venta, onNueva }) {
     ...venta.items.map((i) => `${i.cantidad} × ${i.nombre}  ${money(i.cantidad * Number(i.precio))}`),
     Number(d.descuento) > 0 ? `Descuento  −${money(d.descuento)}` : null,
     `*Total: ${money(venta.total)}*`,
-    fiada ? `Queda pendiente de pago: ${money(venta.total)}` : `Pagado con ${venta.medio}`,
+    fiada
+      ? venta.pagado > 0
+        ? `Entregó ${money(venta.pagado)} (${venta.entregaMedio}). Queda pendiente: ${money(venta.total - venta.pagado)}`
+        : `Queda pendiente de pago: ${money(venta.total)}`
+      : `Pagado con ${venta.medio}`,
     '',
     '¡Gracias por tu compra!',
   ].filter((l) => l !== null)

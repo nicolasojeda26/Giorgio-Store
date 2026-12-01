@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   BookOpen,
   HandCoins,
+  Users,
   Calculator,
   ChartColumn,
   House,
@@ -26,6 +27,7 @@ const NAV = [
   { to: '/ventas', label: 'Ventas', icon: Receipt },
   { to: '/productos', label: 'Stock', icon: Package },
   { to: '/fiados', label: 'Fiados', icon: HandCoins },
+  { to: '/clientes', label: 'Clientes', icon: Users },
   { to: '/traspasos', label: 'Traspasos', icon: ArrowLeftRight, rol: 'encargado' },
   { to: '/compras', label: 'Compras', icon: Truck, rol: 'dueno' },
   { to: '/caja', label: 'Caja', icon: Wallet, rol: 'encargado' },
@@ -71,7 +73,7 @@ export default function Layout() {
 
   return (
     <div className="min-h-svh bg-paper text-ink lg:grid lg:grid-cols-[15rem_1fr]">
-      <aside className="sticky top-0 hidden h-svh flex-col bg-ink p-6 text-paper lg:flex">
+      <aside className="sticky top-0 hidden h-svh flex-col overflow-y-auto bg-ink p-6 text-paper lg:flex">
         <Link to="/" className="self-start">
           <Logo />
         </Link>
@@ -79,7 +81,7 @@ export default function Layout() {
         <div className="mt-6">
           <LocalPicker id="local-lateral" />
         </div>
-        <nav aria-label="Secciones" className="mt-5 flex flex-col gap-1">
+        <nav aria-label="Secciones" className="mt-5 flex flex-col gap-0.5">
           {items.map((item) => link(item, sideClass))}
         </nav>
         <div className="mt-auto space-y-1 border-t border-ink-3 pt-4 text-sm">

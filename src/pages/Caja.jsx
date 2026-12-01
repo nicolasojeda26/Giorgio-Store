@@ -193,6 +193,7 @@ export default function Caja() {
         })}
       </ul>
 
+      {data && <Turnos />}
       <Movimiento
         inicial={nuevo}
         gastos={gastos.data ?? []}
@@ -382,5 +383,54 @@ function Movimiento({ inicial, gastos, onClose }) {
         </form>
       )}
     </Modal>
+  )
+}
+
+const hora = (iso) =>
+  new Date(iso).toLocaleString('es-AR', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'America/Argentina/Buenos_Aires',
+  })
+
+/** Historial de aperturas y cierres de caja con su arqueo. */
+function Turnos() {
+  const { dueno, sucursal } = useApp()
+  const { data } = useData('turnos')
+  if (!data?.length) return null
+  return (
+    <section aria-labelledby="turnos" className={`${cardClass} mt-6 p-5`}>
+      <h2 id="turnos" className="font-display text-[1.5rem]">
+        Aperturas y cierres de caja
+      </h2>
+      <ul className="mt-3 divide-y divide-line text-sm">
+        {data.slice(0, 20).map((t) => {
+          const dif = t.cerrado_at ? t.contado - t.esperado : null
+          return (
+            <li key={t.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2.5">
+              <span className="min-w-0">
+                <span className="font-semibold">
+                  {hora(t.abierto_at)}
+                  {t.cerrado_at ? ` → ${hora(t.cerrado_at)}` : ' · abierta'}
+                </span>
+                <span className="block text-mute-ink">
+                  {dueno && !sucursal && `${t.sucursal} · `}
+                  {t.abrio && `abrió ${t.abrio}`}
+                  {t.cerro && ` · cerró ${t.cerro}`}
+                  {t.nota && ` · ${t.nota}`}
+                </span>
+              </span>
+              {dif !== null && (
+                <span className={`shrink-0 font-semibold tabular-nums ${dif === 0 ? 'text-ok' : 'text-danger'}`}>
+                  {dif === 0 ? 'Coincidió' : dif > 0 ? `Sobró ${money(dif)}` : `Faltó ${money(-dif)}`}
+                </span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </section>
   )
 }

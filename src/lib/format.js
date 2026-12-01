@@ -40,6 +40,7 @@ export const CATEGORIAS = {
   gasto_fijo: 'Gasto fijo',
   gasto_variable: 'Gasto variable',
   cobro_fiado: 'Cobro de fiado',
+  diferencia_caja: 'Diferencia de caja',
   pago_proveedor: 'Pago a proveedor',
   retiro: 'Retiro del dueño',
   otro_egreso: 'Otro egreso',

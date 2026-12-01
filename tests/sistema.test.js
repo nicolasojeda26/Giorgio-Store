@@ -613,3 +613,121 @@ test('períodos: finanzas por día y semana reparten los gastos fijos; balance',
     ),
   )
 })
+
+test('pagos mixtos: dos medios en una venta, cada uno a su cuenta con su comisión; seña al fiar', async () => {
+  const { medios } = await vendedora.ok('inicio')
+  const mp = medios.find((m) => m.nombre === 'Mercado Pago').id
+  const mal = await vendedora.call('registrarVenta', {
+    venta: {
+      pagos: [{ medioPagoId: efectivoId, monto: 10000 }],
+      items: [{ productoId: perfumeA, cantidad: 1, precio: 30000 }],
+    },
+  })
+  assert.equal(mal.body.error.code, 'pagos_invalidos')
+  const v = await vendedora.ok('registrarVenta', {
+    venta: {
+      cliente: 'Sofía',
+      pagos: [
+        { medioPagoId: efectivoId, monto: 10000 },
+        { medioPagoId: mp, monto: 20000 },
+      ],
+      items: [{ productoId: perfumeA, cantidad: 1, precio: 30000 }],
+    },
+  })
+  const [row] = await s.sql.query('select medio_nombre, comision, estado_pago from ventas where id = $1', [v.id])
+  assert.deepEqual(row, { medio_nombre: 'Efectivo + Mercado Pago', comision: 1258 + 264, estado_pago: 'pagada' })
+  const caja = await s.sql.query('select cuenta, monto from caja where venta_id = $1 order by cuenta', [v.id])
+  assert.deepEqual(
+    caja.map((c) => [c.cuenta, c.monto]),
+    [
+      ['efectivo', 10000],
+      ['mercado_pago', 20000 - 1522],
+    ],
+  )
+  assert.equal(
+    (await vendedora.ok('fiados', {})).some((f) => f.id === v.id),
+    false,
+  )
+
+  // Fiada con seña: paga 5.000 ahora y debe el resto.
+  const f = await vendedora.ok('registrarVenta', {
+    venta: {
+      fiada: true,
+      cliente: 'sofía',
+      pagos: [{ medioPagoId: efectivoId, monto: 5000 }],
+      items: [{ productoId: perfumeA, cantidad: 1, precio: 30000 }],
+    },
+  })
+  const fiado = (await vendedora.ok('fiados', {})).find((x) => x.id === f.id)
+  assert.equal(fiado.total - fiado.cobrado, 25000)
+  const todoPagado = await vendedora.call('registrarVenta', {
+    venta: {
+      fiada: true,
+      cliente: 'X',
+      pagos: [{ medioPagoId: efectivoId, monto: 30000 }],
+      items: [{ productoId: perfumeA, cantidad: 1, precio: 30000 }],
+    },
+  })
+  assert.equal(todoPagado.body.error.code, 'pagos_invalidos')
+})
+
+test('clientes: se crean solos al vender, sin duplicar por mayúsculas, con historial y deuda', async () => {
+  const lista = await vendedora.ok('clientes', {})
+  const sofia = lista.find((c) => c.nombre === 'Sofía')
+  assert.ok(sofia)
+  assert.equal(lista.filter((c) => c.nombre.toLowerCase() === 'sofía').length, 1)
+  assert.deepEqual([sofia.compras, sofia.total, sofia.debe], [2, 60000, 25000])
+  const ficha = await vendedora.ok('cliente', { id: sofia.id })
+  assert.equal(ficha.compras.length, 2)
+  // El vendedor no edita clientes; la encargada sí.
+  assert.equal((await vendedora.call('guardarCliente', { cliente: { id: sofia.id, nombre: 'S' } })).status, 403)
+  const yo = client(s.deps, { ip: '10.0.0.10' })
+  await yo.ok('ingresar', { email: 'giorgio@mail.com', password: 'nueva-clave-1' })
+  await yo.ok('guardarCliente', { cliente: { id: sofia.id, nombre: 'Sofía Ramírez', telefono: '3794 555-000' } })
+  const [v] = await s.sql.query('select distinct cliente from ventas where cliente_id = $1', [sofia.id])
+  assert.equal(v.cliente, 'Sofía Ramírez')
+})
+
+test('fotos: se guardan con el producto (sin Blob, embebidas) y se validan', async () => {
+  const yo = client(s.deps, { ip: '10.0.0.11' })
+  await yo.ok('ingresar', { email: 'giorgio@mail.com', password: 'nueva-clave-1' })
+  const png =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+  const { url } = await yo.ok('subirFoto', { imagen: png })
+  assert.equal(url, png)
+  assert.equal((await vendedora.call('subirFoto', { imagen: png })).status, 403)
+  assert.equal((await yo.call('subirFoto', { imagen: 'data:text/html;base64,PHNjcmlwdD4=' })).status, 400)
+  const p = (await yo.ok('guardarProducto', { producto: { nombre: 'Con foto', precio: 1, foto: url } })).id
+  assert.equal((await vendedora.ok('productos')).productos.find((x) => x.id === p).foto, url)
+  const mala = await yo.call('guardarProducto', { producto: { nombre: 'X', precio: 1, foto: 'javascript:alert(1)' } })
+  assert.equal(mala.status, 400)
+})
+
+test('abrir y cerrar caja: arqueo del efectivo con sobrante o faltante y resumen del turno', async () => {
+  // Al abrir cuenta 50.000 en el cajón: la diferencia con el sistema queda anotada y desde ahí coinciden.
+  await vendedora.ok('abrirCaja', { contado: 50000 })
+  assert.equal((await vendedora.call('abrirCaja', { contado: 0 })).body.error.code, 'caja_abierta')
+  await vendedora.ok('registrarVenta', {
+    venta: { medioPagoId: efectivoId, items: [{ nombre: 'Decant suelto', precio: 4000 }] },
+  })
+  const t = await vendedora.ok('turno', {})
+  assert.equal(t.esperado, 50000 + 4000)
+  assert.deepEqual([t.turno.ventas, t.turno.efectivoEntro], [4000, 4000])
+  assert.ok(t.turno.porMedio.some((m) => m.medio === 'Efectivo' && m.total === 4000))
+  // Al cerrar faltan 500.
+  const cierre = await vendedora.ok('cerrarCaja', { contado: t.esperado - 500, nota: 'Cambio mal dado' })
+  assert.equal(cierre.diferencia, -500)
+  const [falta] = await s.sql.query(
+    "select tipo, monto from caja where categoria = 'diferencia_caja' order by created_at desc limit 1",
+  )
+  assert.deepEqual(falta, { tipo: 'egreso', monto: 500 })
+  assert.equal((await vendedora.ok('turno', {})).esperado, t.esperado - 500)
+  assert.equal((await vendedora.call('cerrarCaja', { contado: 0 })).body.error.code, 'caja_cerrada')
+  const yo = client(s.deps, { ip: '10.0.0.12' })
+  await yo.ok('ingresar', { email: 'giorgio@mail.com', password: 'nueva-clave-1' })
+  const turnos = await yo.ok('turnos', { sucursalId: centro })
+  assert.equal(turnos[0].nota, 'Cambio mal dado')
+  // Reporte por empleado en finanzas.
+  const fin = await yo.ok('finanzas', {})
+  assert.ok(fin.porEmpleado.some((e) => e.nombre === 'Carla' && e.cantidad > 0))
+})

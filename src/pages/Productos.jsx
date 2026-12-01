@@ -134,7 +134,15 @@ export default function Productos() {
           return (
             <li key={p.id} className={`${cardClass} p-4`}>
               <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0">
+                {p.foto && (
+                  <img
+                    src={p.foto}
+                    alt=""
+                    loading="lazy"
+                    className="size-12 shrink-0 rounded-[3px] bg-paper-2 object-cover"
+                  />
+                )}
+                <div className="min-w-0 flex-1">
                   {dueno ? (
                     <Link to={`/productos/${p.id}`} className="font-semibold underline-offset-4 hover:underline">
                       {p.nombre}

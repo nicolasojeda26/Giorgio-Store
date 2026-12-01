@@ -18,6 +18,7 @@ const Caja = lazy(() => import('./pages/Caja.jsx'))
 const Traspasos = lazy(() => import('./pages/Traspasos.jsx'))
 const Guia = lazy(() => import('./pages/Guia.jsx'))
 const Fiados = lazy(() => import('./pages/Fiados.jsx'))
+const Clientes = lazy(() => import('./pages/Clientes.jsx'))
 const Finanzas = lazy(() => import('./pages/Finanzas.jsx'))
 const Calculadoras = lazy(() => import('./pages/Calculadoras.jsx'))
 
@@ -55,6 +56,7 @@ export default function App() {
           <Route path="finanzas" element={soloDueno(<Finanzas />)} />
           <Route path="calculadoras" element={soloDueno(<Calculadoras />)} />
           <Route path="fiados" element={<Fiados />} />
+          <Route path="clientes" element={<Clientes />} />
           <Route path="guia" element={<Guia />} />
           <Route path="ajustes" element={<Ajustes />} />
           <Route path="*" element={<Navigate to="/" replace />} />

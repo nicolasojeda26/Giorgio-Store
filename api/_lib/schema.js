@@ -1,6 +1,6 @@
 // Esquema de la base. Se crea solo la primera vez que una función usa la base; cada cambio futuro
 // del esquema sube SCHEMA_VERSION y agrega sentencias idempotentes.
-export const SCHEMA_VERSION = '4'
+export const SCHEMA_VERSION = '5'
 
 // Gastos fijos con los que arranca: generales del negocio y, en cada local, los propios (todos en $0, editables).
 const GASTOS_INICIALES = `insert into gastos_fijos (nombre, monto, orden, sucursal_id)
@@ -292,6 +292,44 @@ export const SCHEMA = [
   'create index if not exists cobros_venta_idx on cobros (venta_id)',
   'alter table caja add column if not exists cobro_id uuid references cobros (id) on delete cascade',
 
+  // ---------- Clientes (se guardan solos al vender con nombre) ----------
+  `create table if not exists clientes (
+     id         uuid primary key default gen_random_uuid(),
+     nombre     text not null,
+     telefono   text not null default '',
+     notas      text not null default '',
+     created_at timestamptz not null default now()
+   )`,
+  'create unique index if not exists clientes_nombre_idx on clientes (lower(nombre))',
+  'alter table ventas add column if not exists cliente_id uuid references clientes (id) on delete set null',
+  // Las ventas con nombre de cliente que ya existían pasan a tener su ficha.
+  `insert into clientes (nombre, telefono)
+   select distinct on (lower(trim(cliente))) trim(cliente), coalesce(nullif(telefono, ''), '')
+     from ventas where trim(cliente) <> '' and cliente_id is null
+    order by lower(trim(cliente)), created_at desc
+   on conflict do nothing`,
+  `update ventas v set cliente_id = c.id from clientes c
+    where v.cliente_id is null and trim(v.cliente) <> '' and lower(trim(v.cliente)) = lower(c.nombre)`,
+
+  // ---------- Fotos de productos (URL de Vercel Blob) ----------
+  `alter table productos add column if not exists foto text not null default ''`,
+
+  // ---------- Abrir y cerrar caja (arqueo del efectivo por turno, en cada local) ----------
+  `create table if not exists turnos_caja (
+     id          uuid primary key default gen_random_uuid(),
+     sucursal_id uuid not null references sucursales (id),
+     abierto_por uuid references usuarios (id) on delete set null,
+     abierto_at  timestamptz not null default now(),
+     inicial     int  not null,
+     esperado_apertura int not null default 0,
+     cerrado_por uuid references usuarios (id) on delete set null,
+     cerrado_at  timestamptz,
+     esperado    int,
+     contado     int,
+     nota        text not null default ''
+   )`,
+  'create unique index if not exists turnos_caja_abierto_idx on turnos_caja (sucursal_id) where cerrado_at is null',
+
   // ---------- Operaciones que tocan varias tablas: cada una en un solo paso ----------
   // Lo que se lleva el medio de pago (misma cuenta que descuentoMedio() en shared/finanzas.js).
   `create or replace function descuento_medio(p_total int, p_medio uuid)
@@ -336,12 +374,20 @@ export const SCHEMA = [
      v_comision int := 0;
      it record;
      v_prod productos%rowtype;
+     v_pagos jsonb := coalesce(p->'pagos', '[]'::jsonb);
+     v_pagado int;
+     v_cliente uuid;
+     v_nombres text;
+     pg record;
+     v_medio_pago medios_pago%rowtype;
+     v_com int;
+     v_cobro uuid;
    begin
      if not exists (select 1 from sucursales where id = v_sucursal and activo) then raise exception 'sucursal_invalida'; end if;
-     if not v_fiada then
+     if not v_fiada and jsonb_array_length(v_pagos) = 0 then
        select * into v_medio from medios_pago where id = (p->>'medio_pago_id')::uuid and activo;
        if not found then raise exception 'medio_invalido'; end if;
-     elsif coalesce(trim(p->>'cliente'), '') = '' then
+     elsif v_fiada and coalesce(trim(p->>'cliente'), '') = '' then
        raise exception 'fiado_sin_cliente';
      end if;
      if exists (select 1 from jsonb_array_elements(p->'items') i
@@ -354,16 +400,64 @@ export const SCHEMA = [
      if v_subtotal <= 0 then raise exception 'venta_vacia'; end if;
      if v_descuento < 0 or v_descuento > v_subtotal then raise exception 'descuento_invalido'; end if;
      v_total := v_subtotal - v_descuento;
-     if not v_fiada then v_comision := descuento_medio(v_total, v_medio.id); end if;
+     -- Pagos: uno solo (medio_pago_id) o varios (pagos mixtos, o la parte que paga al fiar).
+     select coalesce(sum((x->>'monto')::int), 0) into v_pagado from jsonb_array_elements(v_pagos) x;
+     if jsonb_array_length(v_pagos) > 0 then
+       if exists (select 1 from jsonb_array_elements(v_pagos) x where coalesce((x->>'monto')::int, 0) <= 0)
+          or (not v_fiada and v_pagado <> v_total) or (v_fiada and v_pagado >= v_total) then
+         raise exception 'pagos_invalidos';
+       end if;
+       select string_agg(m.nombre, ' + ' order by o.n) into v_nombres
+         from jsonb_array_elements(v_pagos) with ordinality o(x, n)
+         join medios_pago m on m.id = (o.x->>'medio_pago_id')::uuid and m.activo;
+       if (select count(*) from jsonb_array_elements(v_pagos) x
+             join medios_pago m on m.id = (x->>'medio_pago_id')::uuid and m.activo) <> jsonb_array_length(v_pagos) then
+         raise exception 'medio_invalido';
+       end if;
+     elsif not v_fiada then
+       v_comision := descuento_medio(v_total, v_medio.id);
+     end if;
 
-     insert into ventas (sucursal_id, fecha, cliente, telefono, medio_pago_id, medio_nombre, cuenta, subtotal, descuento,
-                         total, costo, comision, nota, usuario_id, estado_pago)
-     values (v_sucursal, coalesce((p->>'fecha')::date, current_date), coalesce(p->>'cliente', ''),
-             coalesce(p->>'telefono', ''), case when v_fiada then null else v_medio.id end,
-             case when v_fiada then 'Fiado' else v_medio.nombre end, case when v_fiada then '' else v_medio.cuenta end,
+     -- Cliente: si viene con nombre, se busca su ficha (o se crea) y se guarda el celular si no lo tenía.
+     if coalesce(trim(p->>'cliente'), '') <> '' then
+       select id into v_cliente from clientes where lower(nombre) = lower(trim(p->>'cliente'));
+       if not found then
+         insert into clientes (nombre, telefono) values (trim(p->>'cliente'), coalesce(p->>'telefono', ''))
+         returning id into v_cliente;
+       elsif coalesce(p->>'telefono', '') <> '' then
+         update clientes set telefono = p->>'telefono' where id = v_cliente and telefono = '';
+       end if;
+     end if;
+
+     insert into ventas (sucursal_id, fecha, cliente, cliente_id, telefono, medio_pago_id, medio_nombre, cuenta, subtotal,
+                         descuento, total, costo, comision, nota, usuario_id, estado_pago)
+     values (v_sucursal, coalesce((p->>'fecha')::date, current_date), trim(coalesce(p->>'cliente', '')), v_cliente,
+             coalesce(p->>'telefono', ''),
+             case when v_fiada or jsonb_array_length(v_pagos) > 0 then null else v_medio.id end,
+             case when v_fiada then 'Fiado' when jsonb_array_length(v_pagos) > 0 then v_nombres else v_medio.nombre end,
+             case when v_fiada or jsonb_array_length(v_pagos) > 0 then '' else v_medio.cuenta end,
              v_subtotal, v_descuento, v_total, 0, v_comision, coalesce(p->>'nota', ''), v_usuario,
              case when v_fiada then 'fiada' else 'pagada' end)
      returning id into v_id;
+
+     -- Cada pago entra a la caja de su cuenta, neto de la comisión de su medio.
+     for pg in select (x->>'medio_pago_id')::uuid as medio, (x->>'monto')::int as monto
+                 from jsonb_array_elements(v_pagos) x loop
+       select * into v_medio_pago from medios_pago where id = pg.medio;
+       v_com := descuento_medio(pg.monto, pg.medio);
+       insert into cobros (venta_id, sucursal_id, fecha, monto, medio_pago_id, medio_nombre, comision, usuario_id)
+       values (v_id, v_sucursal, coalesce((p->>'fecha')::date, current_date), pg.monto, pg.medio, v_medio_pago.nombre,
+               v_com, v_usuario)
+       returning id into v_cobro;
+       update ventas set comision = comision + v_com where id = v_id;
+       if pg.monto - v_com > 0 then
+         insert into caja (sucursal_id, fecha, tipo, cuenta, monto, categoria, descripcion, venta_id, cobro_id, usuario_id)
+         select sucursal_id, fecha, 'ingreso', v_medio_pago.cuenta, pg.monto - v_com, 'venta',
+                'Venta ' || numero || ' (' || v_medio_pago.nombre || case when v_fiada then ', a cuenta' else '' end || ')',
+                id, v_cobro, usuario_id
+           from ventas where id = v_id;
+       end if;
+     end loop;
 
      for it in select i from jsonb_array_elements(p->'items') i loop
        if it.i->>'producto_id' is null then
@@ -382,7 +476,7 @@ export const SCHEMA = [
 
      update ventas set costo = (select coalesce(sum(cantidad * costo_unit), 0) from venta_items where venta_id = v_id)
       where id = v_id;
-     if not v_fiada and v_total - v_comision > 0 then
+     if not v_fiada and jsonb_array_length(v_pagos) = 0 and v_total - v_comision > 0 then
        insert into caja (sucursal_id, fecha, tipo, cuenta, monto, categoria, descripcion, venta_id, usuario_id)
        select sucursal_id, fecha, 'ingreso', cuenta, v_total - v_comision, 'venta',
               'Venta ' || numero || case when v_comision > 0 then ' (descontada la comisión de ' || v_medio.nombre || ')' else '' end,

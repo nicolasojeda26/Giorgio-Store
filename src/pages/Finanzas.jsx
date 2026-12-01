@@ -43,6 +43,7 @@ export default function Finanzas() {
           <Equilibrio data={data} />
           {data.periodo !== 'dia' && <VentasPorDia dias={data.dias} desde={data.desde} hasta={data.hasta} />}
           <Rentabilidad productos={data.productos} />
+          <PorEmpleado empleados={data.porEmpleado} />
           <GastosFijos />
           <Patrimonio data={data} />
         </>
@@ -603,6 +604,42 @@ function GastoForm({ gasto, onClose }) {
         </form>
       )}
     </Modal>
+  )
+}
+
+/** Reporte por empleado: quién vendió cuánto en el período. */
+function PorEmpleado({ empleados }) {
+  if (!empleados?.length) return null
+  const total = empleados.reduce((s, e) => s + e.total, 0)
+  return (
+    <section aria-labelledby="empleados" className={`${cardClass} mt-4 p-5`}>
+      <h2 id="empleados" className="font-display text-[1.5rem]">
+        Ventas por empleado
+      </h2>
+      <ul className="mt-3 space-y-3">
+        {empleados.map((e) => (
+          <li key={e.nombre}>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 text-sm">
+              <span className="font-semibold">{e.nombre}</span>
+              <span className="tabular-nums">
+                <strong>{money(e.total)}</strong>
+                <span className="text-mute-ink">
+                  {' '}
+                  · {e.cantidad === 1 ? '1 venta' : `${e.cantidad} ventas`} · ticket promedio{' '}
+                  {money(e.cantidad ? e.total / e.cantidad : 0)}
+                </span>
+              </span>
+            </div>
+            <div className="mt-1 h-2 overflow-hidden rounded-full bg-ink/10" aria-hidden="true">
+              <div
+                className="h-full rounded-full bg-gold-deep"
+                style={{ width: `${total ? (e.total / total) * 100 : 0}%` }}
+              />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 
