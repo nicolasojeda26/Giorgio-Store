@@ -39,7 +39,60 @@ export const CATEGORIAS = {
   otro_ingreso: 'Otro ingreso',
   gasto_fijo: 'Gasto fijo',
   gasto_variable: 'Gasto variable',
+  cobro_fiado: 'Cobro de fiado',
   pago_proveedor: 'Pago a proveedor',
   retiro: 'Retiro del dueño',
   otro_egreso: 'Otro egreso',
 }
+
+// ---------- Períodos: día, semana (lunes a domingo) y mes ----------
+const addDays = (iso, n) => {
+  const d = new Date(`${iso}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+const lunesDe = (iso) => addDays(iso, -((new Date(`${iso}T12:00:00Z`).getUTCDay() + 6) % 7))
+const weekdayFmt = new Intl.DateTimeFormat('es-AR', {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'short',
+  timeZone: 'UTC',
+})
+const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1)
+
+/** Período { periodo: 'dia' | 'semana' | 'mes', fecha: 'AAAA-MM-DD' } como lo recibe el servidor. */
+export const periodoHoy = (periodo = 'mes') => ({ periodo, fecha: today() })
+
+/** Mueve el período uno para atrás o para adelante. */
+export const moverPeriodo = ({ periodo, fecha }, delta) => {
+  if (periodo === 'dia') return { periodo, fecha: addDays(fecha, delta) }
+  if (periodo === 'semana') return { periodo, fecha: addDays(lunesDe(fecha), 7 * delta) }
+  return { periodo, fecha: `${shiftMonth(fecha.slice(0, 7), delta)}-01` }
+}
+
+/** ¿Es el período actual (o uno futuro)? Para no dejar avanzar más allá de hoy. */
+export const esActual = ({ periodo, fecha }) => {
+  const hoy = today()
+  if (periodo === 'dia') return fecha >= hoy
+  if (periodo === 'semana') return lunesDe(fecha) >= lunesDe(hoy)
+  return fecha.slice(0, 7) >= hoy.slice(0, 7)
+}
+
+/** "Hoy", "Ayer", "Lunes 24 nov"; "Esta semana", "24 nov al 30 nov"; "Noviembre de 2026". */
+export const nombrePeriodo = ({ periodo, fecha }) => {
+  const hoy = today()
+  if (periodo === 'dia') {
+    if (fecha === hoy) return 'Hoy'
+    if (fecha === addDays(hoy, -1)) return 'Ayer'
+    return capital(weekdayFmt.format(new Date(`${fecha}T12:00:00Z`)))
+  }
+  if (periodo === 'semana') {
+    const lunes = lunesDe(fecha)
+    if (lunes === lunesDe(hoy)) return 'Esta semana'
+    return `${day(lunes)} al ${day(addDays(lunes, 6))}`
+  }
+  return monthTitle(fecha.slice(0, 7))
+}
+
+/** Palabra para usar en frases: "del día", "de la semana", "del mes". */
+export const delPeriodo = (periodo) => ({ dia: 'del día', semana: 'de la semana', mes: 'del mes' })[periodo]

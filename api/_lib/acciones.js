@@ -54,9 +54,36 @@ const rangoMes = (m) => {
   const next = mm === 12 ? `${y + 1}-01` : `${y}-${String(mm + 1).padStart(2, '0')}`
   return [`${m}-01`, `${next}-01`]
 }
+const sumarDias = (iso, n) => {
+  const d = new Date(`${iso}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+const diasDelMes = (iso) => {
+  const [y, m] = iso.split('-').map(Number)
+  return new Date(Date.UTC(y, m, 0)).getUTCDate()
+}
+/**
+ * Período que se consulta: { periodo: 'dia' | 'semana' | 'mes', fecha: 'AAAA-MM-DD' } (la semana va de lunes a
+ * domingo). Sin periodo se usa { mes: 'AAAA-MM' } como antes. Devuelve el rango [desde, hasta) y la proporción del
+ * mes que representa, para repartir los gastos fijos mensuales (un día = 1/30 del alquiler, más o menos).
+ */
+const periodo = (body) => {
+  const tipo = ['dia', 'semana', 'mes'].includes(body?.periodo) ? body.periodo : 'mes'
+  if (tipo === 'mes' || !body?.periodo) {
+    const m = body?.periodo ? (fecha(body.fecha) ?? hoy()).slice(0, 7) : mes(body?.mes)
+    const [desde, hasta] = rangoMes(m)
+    return { tipo: 'mes', desde, hasta, mes: m, factor: 1 }
+  }
+  const f = fecha(body.fecha) ?? hoy()
+  if (tipo === 'dia') return { tipo, desde: f, hasta: sumarDias(f, 1), mes: f.slice(0, 7), factor: 1 / diasDelMes(f) }
+  const lunes = sumarDias(f, -((new Date(`${f}T12:00:00Z`).getUTCDay() + 6) % 7))
+  return { tipo, desde: lunes, hasta: sumarDias(lunes, 7), mes: lunes.slice(0, 7), factor: 7 / diasDelMes(lunes) }
+}
 const CUENTAS = ['efectivo', 'banco', 'mercado_pago']
 const cuenta = (value) => (CUENTAS.includes(value) ? value : fail('invalido', 'Elegí la cuenta.'))
 const CATEGORIAS = {
+  // cobro_fiado y venta los anota el sistema; a mano solo aporte y otro_ingreso.
   ingreso: ['aporte', 'otro_ingreso'],
   egreso: ['gasto_fijo', 'gasto_variable', 'pago_proveedor', 'retiro', 'otro_egreso'],
 }
@@ -74,6 +101,10 @@ const DB_ERRORS = {
   traspaso_vacio: 'Agregá al menos un producto.',
   stock_insuficiente: 'No hay tanto stock en el local de origen.',
   producto_pausado: 'Uno de los productos está pausado. Activalo en Stock o sacalo de la venta.',
+  fiado_sin_cliente: 'Para fiar, escribí a quién (el nombre del cliente).',
+  libre_sin_concepto: 'Escribí qué se vendió.',
+  fiado_invalido: 'Esa venta ya no está fiada.',
+  cobro_invalido: 'El cobro tiene que ser mayor que cero y no más de lo que se debe.',
 }
 export const dbErrorMessage = (error) => {
   const key = Object.keys(DB_ERRORS).find((k) => String(error?.message ?? '').includes(k))
@@ -321,19 +352,33 @@ export const ACTIONS = {
     async run({ venta: v }, { sql, usuario }) {
       const items = Array.isArray(v?.items) ? v.items : []
       if (!items.length || items.length > 100) fail('venta_vacia', 'Agregá al menos un producto.')
+      const fiada = v.fiada === true
       const payload = {
         sucursal_id: local(v, usuario),
         fecha: fechaHecho(v.fecha),
         cliente: text(v.cliente, 80),
+        telefono: text(v.telefono, 30).replace(/[^\d+ ]/g, ''),
         nota: text(v.nota, 200),
-        medio_pago_id: uuid(v.medioPagoId, 'el medio de pago'),
+        fiada,
+        medio_pago_id: fiada ? null : uuid(v.medioPagoId, 'el medio de pago'),
         descuento: int(v.descuento ?? 0, { what: 'el descuento' }),
         usuario_id: usuario.id,
-        items: items.map((i) => ({
-          producto_id: uuid(i.productoId, 'el producto'),
-          cantidad: int(i.cantidad, { min: 1, max: 10000, what: 'la cantidad' }),
-          precio_unit: int(i.precio, { what: 'el precio' }),
-        })),
+        // Ítem libre (sin producto del stock): concepto y precio. Solo el dueño puede ponerle costo.
+        items: items.map((i) =>
+          i.productoId
+            ? {
+                producto_id: uuid(i.productoId, 'el producto'),
+                cantidad: int(i.cantidad, { min: 1, max: 10000, what: 'la cantidad' }),
+                precio_unit: int(i.precio, { what: 'el precio' }),
+              }
+            : {
+                producto_id: null,
+                nombre: text(i.nombre, 120),
+                cantidad: int(i.cantidad ?? 1, { min: 1, max: 10000, what: 'la cantidad' }),
+                precio_unit: int(i.precio, { what: 'el monto' }),
+                costo_unit: esDueno(usuario) ? int(i.costo ?? 0, { what: 'el costo' }) : 0,
+              },
+        ),
       }
       const [{ registrar_venta: id }] = await sql.query('select registrar_venta($1::jsonb)', [JSON.stringify(payload)])
       const [venta] = await sql.query('select id, numero, total from ventas where id = $1', [id])
@@ -343,7 +388,7 @@ export const ACTIONS = {
   ventas: {
     rol: 'todos',
     async run(body, { sql, usuario }) {
-      const [desde, hasta] = rangoMes(mes(body.mes))
+      const { desde, hasta } = periodo(body)
       const dueno = esDueno(usuario)
       // El vendedor ve las suyas; el encargado, las de su local; el dueño, todas o las del local elegido.
       let [filtro, params] = filtroLocal(alcance(body, usuario), 'v.sucursal_id', [desde, hasta])
@@ -354,7 +399,8 @@ export const ACTIONS = {
       return sql.query(
         `select v.id, v.numero, v.fecha, v.cliente, v.medio_nombre, v.subtotal, v.descuento, v.total,
                 ${dueno ? 'v.costo, v.comision,' : ''} v.estado, v.nota, v.created_at, u.nombre as usuario,
-                v.sucursal_id, s.nombre as sucursal,
+                v.sucursal_id, s.nombre as sucursal, v.estado_pago, v.telefono,
+                coalesce((select sum(monto) from cobros c where c.venta_id = v.id), 0)::int as cobrado,
                 (select json_agg(json_build_object('nombre', i.nombre, 'cantidad', i.cantidad, 'precio', i.precio_unit) order by i.id)
                    from venta_items i where i.venta_id = v.id) as items
            from ventas v left join usuarios u on u.id = v.usuario_id join sucursales s on s.id = v.sucursal_id
@@ -362,6 +408,89 @@ export const ACTIONS = {
           order by v.fecha desc, v.numero desc`,
         params,
       )
+    },
+  },
+  /** Ventas fiadas que todavía deben algo, del local (o de todos para el dueño). Cualquiera las puede cobrar. */
+  fiados: {
+    rol: 'todos',
+    async run(body, { sql, usuario }) {
+      const [filtro, params] = filtroLocal(alcance(body, usuario), 'v.sucursal_id', [])
+      return sql.query(
+        `select * from (
+           select v.id, v.numero, v.fecha, v.cliente, v.telefono, v.total, v.sucursal_id, s.nombre as sucursal,
+                  u.nombre as usuario,
+                  coalesce((select sum(monto) from cobros c where c.venta_id = v.id), 0)::int as cobrado,
+                  (select json_agg(json_build_object('nombre', i.nombre, 'cantidad', i.cantidad, 'precio', i.precio_unit)
+                                   order by i.id) from venta_items i where i.venta_id = v.id) as items,
+                  (select json_agg(json_build_object('fecha', c.fecha, 'monto', c.monto, 'medio', c.medio_nombre)
+                                   order by c.created_at) from cobros c where c.venta_id = v.id) as cobros
+             from ventas v join sucursales s on s.id = v.sucursal_id left join usuarios u on u.id = v.usuario_id
+            where v.estado = 'ok' and v.estado_pago = 'fiada'${filtro}
+         ) x order by lower(cliente), fecha`,
+        params,
+      )
+    },
+  },
+  cobrarFiado: {
+    rol: 'todos',
+    async run({ cobro: c }, { sql, usuario }) {
+      const ventaId = uuid(c?.ventaId, 'la venta')
+      if (!esDueno(usuario)) {
+        const [v] = await sql.query('select sucursal_id from ventas where id = $1', [ventaId])
+        if (v?.sucursal_id !== local({}, usuario)) fail('sin_permiso', 'Esa venta es de otro local.', 403)
+      }
+      const [{ registrar_cobro: saldo }] = await sql.query('select registrar_cobro($1::jsonb)', [
+        JSON.stringify({
+          venta_id: ventaId,
+          monto: int(c.monto, { min: 1, what: 'el monto' }),
+          medio_pago_id: uuid(c.medioPagoId, 'el medio de pago'),
+          fecha: fechaHecho(c.fecha),
+          usuario_id: usuario.id,
+        }),
+      ])
+      return { saldo }
+    },
+  },
+  /**
+   * Balance del período (como el de Treinta): vendido, gastos y la diferencia. El vendedor ve solo lo que vendió.
+   * Gastos = egresos de caja (gastos fijos, variables, pagos a proveedores y otros), sin los retiros del dueño.
+   */
+  balance: {
+    rol: 'todos',
+    async run(body, { sql, usuario }) {
+      const p = periodo(body)
+      const sucursal = alcance(body, usuario)
+      let [fv, pv] = filtroLocal(sucursal, 'sucursal_id', [p.desde, p.hasta])
+      if (usuario.rol === 'vendedor') {
+        fv += ` and usuario_id = $${pv.length + 1}`
+        pv = [...pv, usuario.id]
+      }
+      const [fc, pc] = filtroLocal(sucursal, 'sucursal_id', [p.desde, p.hasta])
+      const [[ventas], gastos] = await Promise.all([
+        sql.query(
+          `select coalesce(sum(total), 0)::int as total, count(*)::int as cantidad,
+                  coalesce(sum(total) filter (where estado_pago = 'fiada'), 0)::int as fiado
+             from ventas where estado = 'ok' and fecha >= $1 and fecha < $2${fv}`,
+          pv,
+        ),
+        usuario.rol === 'vendedor'
+          ? [{ total: 0 }]
+          : sql.query(
+              `select coalesce(sum(monto), 0)::int as total from caja
+                where tipo = 'egreso' and categoria <> 'retiro' and fecha >= $1 and fecha < $2${fc}`,
+              pc,
+            ),
+      ])
+      return {
+        periodo: p.tipo,
+        desde: p.desde,
+        hasta: p.hasta,
+        ventas: ventas.total,
+        cantidad: ventas.cantidad,
+        fiado: ventas.fiado,
+        gastos: gastos[0].total,
+        balance: ventas.total - gastos[0].total,
+      }
     },
   },
   anularVenta: {
@@ -488,7 +617,7 @@ export const ACTIONS = {
     rol: 'encargado',
     async run(body, { sql, usuario }) {
       const sucursal = alcance(body, usuario)
-      const [desde, hasta] = rangoMes(mes(body.mes))
+      const { desde, hasta } = periodo(body)
       const [filtro, params] = filtroLocal(sucursal, 'c.sucursal_id', [desde, hasta])
       const [filtroSaldo, paramsSaldo] = filtroLocal(sucursal, 'sucursal_id', [])
       const [movimientos, saldos] = await Promise.all([
@@ -630,9 +759,9 @@ export const ACTIONS = {
   finanzas: {
     rol: 'dueno',
     async run(body, { sql, usuario }) {
-      const periodo = mes(body.mes)
+      const per = periodo(body)
+      const { desde, hasta, factor } = per
       const sucursal = alcance(body, usuario)
-      const [desde, hasta] = rangoMes(periodo)
       const [fv, pv] = filtroLocal(sucursal, 'v.sucursal_id', [desde, hasta])
       const [fc, pc] = filtroLocal(sucursal, 'sucursal_id', [desde, hasta])
       const [fg, pg] = sucursal ? [' and sucursal_id = $1', [sucursal]] : ['', []]
@@ -709,16 +838,31 @@ export const ACTIONS = {
             [desde, hasta],
           ),
         ])
+      // Los gastos fijos y el sueldo son mensuales: en un día o una semana se cuenta la parte que le toca.
+      const parte = (n) => Math.round(n * factor)
+      const fijosPeriodo = parte(fijos.total)
+      const sueldo = sucursal ? 0 : parte(ajustes.sueldo_dueno)
       // En un local: sus gastos fijos, sin sueldo del dueño ni gastos generales. En el total: todo.
-      const fijosMes = sucursal ? fijos.total : fijos.total + ajustes.sueldo_dueno
+      const fijosMes = fijosPeriodo + sueldo
+      const [porCobrar] = await sql.query(
+        `select coalesce(sum(v.total - coalesce((select sum(monto) from cobros c where c.venta_id = v.id), 0)), 0)::int as total
+           from ventas v where v.estado = 'ok' and v.estado_pago = 'fiada'${sucursal ? ' and v.sucursal_id = $1' : ''}`,
+        sucursal ? [sucursal] : [],
+      )
       return {
-        mes: periodo,
+        mes: per.mes,
+        periodo: per.tipo,
+        desde,
+        hasta,
+        factor,
         sucursalId: sucursal,
         cantidadVentas: totales.cantidad,
         unidades: totales.unidades,
-        gastosFijos: fijos.total,
-        gastosGenerales: sucursal ? 0 : fijos.generales,
-        sueldoDueno: sucursal ? 0 : ajustes.sueldo_dueno,
+        gastosFijos: fijosPeriodo,
+        gastosFijosMes: fijos.total,
+        gastosGenerales: sucursal ? 0 : parte(fijos.generales),
+        sueldoDueno: sueldo,
+        porCobrar: porCobrar.total,
         gastosVariables: variables.variables,
         otrosEgresos: variables.otros,
         resumen: resumenPeriodo({
@@ -731,7 +875,8 @@ export const ACTIONS = {
         }),
         porLocal: porLocal.map((l) => {
           const contribucion = l.ventas - l.costo - l.comision
-          return { ...l, contribucion, resultado: contribucion - l.fijos - l.variables }
+          const fijosLocal = parte(l.fijos)
+          return { ...l, fijos: fijosLocal, contribucion, resultado: contribucion - fijosLocal - l.variables }
         }),
         productos: productos.map((p) => ({ ...p, ganancia: p.ventas - p.costo - p.comision })),
         deudas,

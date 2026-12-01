@@ -504,3 +504,112 @@ test('recuperar contraseña: límite de intentos', async () => {
   const r = await c.call('recuperar', { email: 'giorgio@mail.com', codigo: CONFIG.setupCode, password: '12345678' })
   assert.equal(r.status, 429)
 })
+
+test('venta libre (sin producto) y venta fiada con cobros parciales', async () => {
+  const yo = client(s.deps, { ip: '10.0.0.1' })
+  await yo.ok('ingresar', { email: 'giorgio@mail.com', password: 'nueva-clave-1' })
+  const { medios } = await yo.ok('inicio')
+  const mp = medios.find((m) => m.nombre === 'Mercado Pago').id
+  const libre = await vendedora.ok('registrarVenta', {
+    venta: { medioPagoId: efectivoId, items: [{ nombre: 'Envoltorio de regalo', precio: 1500 }] },
+  })
+  const [item] = await s.sql.query('select producto_id, nombre, costo_unit from venta_items where venta_id = $1', [
+    libre.id,
+  ])
+  assert.deepEqual(item, { producto_id: null, nombre: 'Envoltorio de regalo', costo_unit: 0 })
+  assert.equal(
+    (
+      await vendedora.call('registrarVenta', {
+        venta: { medioPagoId: efectivoId, items: [{ nombre: ' ', precio: 1 }] },
+      })
+    ).body.error.code,
+    'libre_sin_concepto',
+  )
+
+  const sinCliente = await vendedora.call('registrarVenta', {
+    venta: { fiada: true, items: [{ productoId: perfumeA, cantidad: 1, precio: 30000 }] },
+  })
+  assert.equal(sinCliente.body.error.code, 'fiado_sin_cliente')
+  const fiada = await vendedora.ok('registrarVenta', {
+    venta: {
+      fiada: true,
+      cliente: 'Marta',
+      telefono: '3794 11-22',
+      items: [{ productoId: perfumeA, cantidad: 1, precio: 30000 }],
+    },
+  })
+  assert.equal((await s.sql.query('select count(*)::int as n from caja where venta_id = $1', [fiada.id]))[0].n, 0)
+  let fiados = await vendedora.ok('fiados', {})
+  assert.deepEqual(
+    fiados.map((f) => [f.cliente, f.total - f.cobrado, f.telefono]),
+    [['Marta', 30000, '3794 1122']],
+  )
+  assert.equal(
+    (await vendedora.call('cobrarFiado', { cobro: { ventaId: fiada.id, monto: 40000, medioPagoId: mp } })).status,
+    400,
+  )
+  assert.equal(
+    (await vendedora.ok('cobrarFiado', { cobro: { ventaId: fiada.id, monto: 10000, medioPagoId: efectivoId } })).saldo,
+    20000,
+  )
+  assert.equal(
+    (await vendedora.ok('cobrarFiado', { cobro: { ventaId: fiada.id, monto: 20000, medioPagoId: mp } })).saldo,
+    0,
+  )
+  fiados = await vendedora.ok('fiados', {})
+  assert.equal(fiados.length, 0)
+  const [v] = await s.sql.query('select estado_pago, comision from ventas where id = $1', [fiada.id])
+  // La comisión de MP corresponde solo a los 20.000 cobrados con MP: 1.258 + 264 de IVA.
+  assert.deepEqual(v, { estado_pago: 'pagada', comision: 1258 + 264 })
+  const caja = await s.sql.query('select monto, categoria from caja where venta_id = $1 order by monto', [fiada.id])
+  assert.deepEqual(
+    caja.map((c) => [c.monto, c.categoria]),
+    [
+      [10000, 'cobro_fiado'],
+      [20000 - 1522, 'cobro_fiado'],
+    ],
+  )
+  // Ya pagada: no se puede volver a cobrar. Anularla saca los cobros de la caja.
+  assert.equal(
+    (await vendedora.call('cobrarFiado', { cobro: { ventaId: fiada.id, monto: 1, medioPagoId: mp } })).body.error.code,
+    'fiado_invalido',
+  )
+  await yo.ok('anularVenta', { id: fiada.id })
+  assert.equal((await s.sql.query('select count(*)::int as n from caja where venta_id = $1', [fiada.id]))[0].n, 0)
+
+  // Un vendedor de otro local no cobra fiados ajenos.
+  const otra = await yo.ok('registrarVenta', {
+    venta: { sucursalId: norte, fiada: true, cliente: 'Lucía', items: [{ nombre: 'Decant', precio: 5000 }] },
+  })
+  assert.equal(
+    (await vendedora.call('cobrarFiado', { cobro: { ventaId: otra.id, monto: 1, medioPagoId: efectivoId } })).status,
+    403,
+  )
+  const fin = await yo.ok('finanzas', {})
+  assert.ok(fin.porCobrar >= 5000)
+})
+
+test('períodos: finanzas por día y semana reparten los gastos fijos; balance', async () => {
+  const yo = client(s.deps, { ip: '10.0.0.3' })
+  await yo.ok('ingresar', { email: 'giorgio@mail.com', password: 'nueva-clave-1' })
+  const mesF = await yo.ok('finanzas', { periodo: 'mes', fecha: '2026-11-15' })
+  const dia = await yo.ok('finanzas', { periodo: 'dia', fecha: '2026-11-15' })
+  const semana = await yo.ok('finanzas', { periodo: 'semana', fecha: '2026-11-19' })
+  assert.deepEqual([dia.desde, dia.hasta], ['2026-11-15', '2026-11-16'])
+  assert.deepEqual([semana.desde, semana.hasta], ['2026-11-16', '2026-11-23']) // lunes a domingo
+  assert.equal(dia.gastosFijos, Math.round(mesF.gastosFijos / 30))
+  assert.equal(semana.gastosFijos, Math.round((mesF.gastosFijos * 7) / 30))
+  assert.equal(dia.sueldoDueno, Math.round(mesF.sueldoDueno / 30))
+  const hoy = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Argentina/Buenos_Aires' })
+  const b = await yo.ok('balance', { periodo: 'dia', fecha: hoy })
+  assert.equal(b.balance, b.ventas - b.gastos)
+  assert.ok(b.ventas > 0)
+  const bv = await vendedora.ok('balance', { periodo: 'dia', fecha: hoy })
+  assert.equal(bv.gastos, 0)
+  const ventasDia = await yo.ok('ventas', { periodo: 'dia', fecha: hoy })
+  assert.ok(
+    ventasDia.every(
+      (v) => String(v.fecha).slice(0, 10) === hoy || new Date(v.fecha).toISOString().slice(0, 10) === hoy,
+    ),
+  )
+})

@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CircleAlert, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useApp, useData } from '../lib/app.jsx'
-import { day, money, monthName, number, percent, thisMonth } from '../lib/format.js'
-import MonthPicker from '../components/MonthPicker.jsx'
+import { day, delPeriodo, money, nombrePeriodo, number, percent, periodoHoy } from '../lib/format.js'
+import PeriodPicker from '../components/PeriodPicker.jsx'
 import {
   Button,
   Chips,
@@ -23,14 +23,14 @@ import {
 
 export default function Finanzas() {
   const { sucursal, nombreLocal } = useApp()
-  const [mes, setMes] = useState(thisMonth())
-  const { data, error } = useData('finanzas', { mes })
+  const [per, setPer] = useState(periodoHoy('mes'))
+  const { data, error } = useData('finanzas', per)
 
   return (
     <>
       <PageHeader title="Finanzas" subtitle={sucursal ? nombreLocal(sucursal) : 'Todos los locales'}>
         <div className="mt-4">
-          <MonthPicker value={mes} onChange={setMes} />
+          <PeriodPicker value={per} onChange={setPer} />
         </div>
       </PageHeader>
       {error && <p className="text-danger">{error}</p>}
@@ -38,10 +38,10 @@ export default function Finanzas() {
         <p className="text-mute-ink">Calculando…</p>
       ) : (
         <>
-          <Resultado data={data} />
+          <Resultado data={data} per={per} />
           {!data.sucursalId && data.porLocal.length > 1 && <PorLocal data={data} />}
           <Equilibrio data={data} />
-          <VentasPorDia dias={data.dias} mes={data.mes} />
+          {data.periodo !== 'dia' && <VentasPorDia dias={data.dias} desde={data.desde} hasta={data.hasta} />}
           <Rentabilidad productos={data.productos} />
           <GastosFijos />
           <Patrimonio data={data} />
@@ -51,7 +51,7 @@ export default function Finanzas() {
   )
 }
 
-function Resultado({ data }) {
+function Resultado({ data, per }) {
   const r = data.resumen
   const local = Boolean(data.sucursalId)
   const gastos = local
@@ -77,7 +77,7 @@ function Resultado({ data }) {
     <section aria-labelledby="resultado" className="grid gap-4 lg:grid-cols-[1fr_18rem]">
       <div className={`${cardClass} p-5`}>
         <h2 id="resultado" className="font-display text-[1.5rem]">
-          Resultado de {monthName(data.mes).split(' ')[0]}
+          Resultado: {nombrePeriodo(per).toLowerCase()}
         </h2>
         <dl className="mt-3 divide-y divide-line">
           {filas.map(([label, value, hint, strong]) => (
@@ -94,13 +94,24 @@ function Resultado({ data }) {
           ))}
           <div className="flex items-baseline justify-between gap-4 pt-3">
             <dt className="text-[1.125rem] font-semibold">
-              {local ? 'Resultado del local' : r.resultado >= 0 ? 'Ganancia del mes' : 'Pérdida del mes'}
+              {local
+                ? 'Resultado del local'
+                : r.resultado >= 0
+                  ? `Ganancia ${delPeriodo(data.periodo)}`
+                  : `Pérdida ${delPeriodo(data.periodo)}`}
             </dt>
             <dd className={`text-[1.5rem] font-semibold tabular-nums ${r.resultado >= 0 ? 'text-ok' : 'text-danger'}`}>
               {money(r.resultado)}
             </dd>
           </div>
         </dl>
+        {data.periodo !== 'mes' && (
+          <p className="mt-3 text-sm text-mute-ink">
+            Los gastos fijos y tu sueldo son mensuales: acá se cuenta la parte {delPeriodo(data.periodo)} (
+            {data.periodo === 'dia' ? '1' : '7'} de los {Math.round((data.periodo === 'dia' ? 1 : 7) / data.factor)}{' '}
+            días del mes).
+          </p>
+        )}
         {local && (
           <p className="mt-3 text-sm text-mute-ink">
             Es lo que deja este local antes de los gastos generales y tu sueldo. El resultado del negocio completo está
@@ -146,7 +157,11 @@ function Equilibrio({ data }) {
         <>
           <div className="mt-3 grid gap-3 sm:grid-cols-3">
             <Stat
-              label="Hay que vender"
+              label={
+                data.periodo === 'mes'
+                  ? 'Hay que vender'
+                  : `Hay que vender ${delPeriodo(data.periodo).replace('del ', 'en el ').replace('de la ', 'en la ')}`
+              }
               value={money(pe.ventas)}
               hint={
                 data.sucursalId
@@ -190,13 +205,25 @@ function Equilibrio({ data }) {
 }
 
 /** Ventas por día del mes: una sola serie, barras finas. Cada barra muestra su valor al pasar el mouse o con el foco. */
-function VentasPorDia({ dias, mes }) {
+const isoDe = (v) => String(v).slice(0, 10)
+const sumar = (iso, n) => {
+  const d = new Date(`${iso}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+const diaSemana = new Intl.DateTimeFormat('es-AR', { weekday: 'short', timeZone: 'UTC' })
+
+/** Barras de ventas por día del período (la semana o el mes elegido). */
+function VentasPorDia({ dias, desde, hasta }) {
   if (!dias.length) return null
-  const [y, m] = mes.split('-').map(Number)
-  const cantidad = new Date(y, m, 0).getDate()
-  const porDia = new Map(dias.map((d) => [String(d.fecha).slice(8, 10), d]))
+  const fechas = []
+  for (let f = desde; f < hasta; f = sumar(f, 1)) fechas.push(f)
+  const semana = fechas.length <= 7
+  const porDia = new Map(dias.map((d) => [isoDe(d.fecha), d]))
   const max = Math.max(...dias.map((d) => d.total))
   const mejor = dias.reduce((a, b) => (b.total > a.total ? b : a))
+  const nombre = (f) =>
+    semana ? `${diaSemana.format(new Date(`${f}T12:00:00Z`))} ${Number(f.slice(8))}` : Number(f.slice(8))
   return (
     <section aria-labelledby="dias" className={`${cardClass} mt-4 p-5`}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -208,18 +235,17 @@ function VentasPorDia({ dias, mes }) {
         </p>
       </div>
       <div
-        className="mt-4 flex h-40 items-end gap-[2px] border-b border-ink/20"
+        className={`mt-4 flex h-40 items-end border-b border-ink/20 ${semana ? 'gap-2' : 'gap-[2px]'}`}
         role="list"
-        aria-label="Ventas de cada día del mes"
+        aria-label="Ventas de cada día"
       >
-        {Array.from({ length: cantidad }, (_, i) => {
-          const dd = String(i + 1).padStart(2, '0')
-          const d = porDia.get(dd)
+        {fechas.map((f) => {
+          const d = porDia.get(f)
           const alto = d ? Math.max((d.total / max) * 100, 2) : 0
-          const label = d ? `${i + 1}: ${money(d.total)} en ${d.ventas} ventas` : `${i + 1}: sin ventas`
+          const label = d ? `${nombre(f)}: ${money(d.total)} en ${d.ventas} ventas` : `${nombre(f)}: sin ventas`
           return (
             <div
-              key={dd}
+              key={f}
               role="listitem"
               tabIndex={d ? 0 : -1}
               aria-label={label}
@@ -240,11 +266,21 @@ function VentasPorDia({ dias, mes }) {
           )
         })}
       </div>
-      <div className="mt-1 flex justify-between text-xs text-mute-ink" aria-hidden="true">
-        <span>1</span>
-        <span>15</span>
-        <span>{cantidad}</span>
-      </div>
+      {semana ? (
+        <div className="mt-1 flex gap-2 text-center text-xs capitalize text-mute-ink" aria-hidden="true">
+          {fechas.map((f) => (
+            <span key={f} className="flex-1">
+              {diaSemana.format(new Date(`${f}T12:00:00Z`))}
+            </span>
+          ))}
+        </div>
+      ) : (
+        <div className="mt-1 flex justify-between text-xs text-mute-ink" aria-hidden="true">
+          <span>1</span>
+          <span>15</span>
+          <span>{fechas.length}</span>
+        </div>
+      )}
     </section>
   )
 }
@@ -577,7 +613,7 @@ function Patrimonio({ data }) {
       <h2 id="patrimonio" className="sr-only">
         Stock y deudas
       </h2>
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat
           label="Mercadería en stock (al costo)"
           value={money(data.stock.costo)}
@@ -590,6 +626,7 @@ function Patrimonio({ data }) {
           tone={deuda > 0 ? 'danger' : 'default'}
           hint={data.deudas.length === 1 ? '1 compra con saldo' : `${data.deudas.length} compras con saldo`}
         />
+        <Stat label="Te deben (fiado)" value={money(data.porCobrar)} hint="Ventas fiadas sin cobrar" />
       </div>
     </section>
   )

@@ -37,7 +37,9 @@ const ejMes = simularMes({
 const SECCIONES = [
   { id: 'empezar', titulo: 'Para empezar', rol: 'dueno', Contenido: Empezar },
   { id: 'locales', titulo: 'Locales y usuarios', rol: 'todos', Contenido: Locales },
+  { id: 'balance', titulo: 'El Inicio y el balance', rol: 'todos', Contenido: Balance },
   { id: 'vender', titulo: 'Registrar una venta', rol: 'todos', Contenido: Vender },
+  { id: 'fiados', titulo: 'Ventas fiadas', rol: 'todos', Contenido: Fiados },
   { id: 'stock', titulo: 'Stock', rol: 'todos', Contenido: Stock },
   { id: 'traspasos', titulo: 'Traspasos entre locales', rol: 'encargado', Contenido: Traspasos },
   { id: 'compras', titulo: 'Compras y deudas', rol: 'dueno', Contenido: Compras },
@@ -214,21 +216,84 @@ function Locales() {
   )
 }
 
+function Balance() {
+  const { usuario, encargado } = useApp()
+  return (
+    <>
+      <p>
+        Arriba del <Ir to="/">Inicio</Ir> está el <strong>Balance</strong>, como en Treinta. Elegís Hoy, Semana o Mes y
+        ves:
+      </p>
+      {usuario.rol === 'vendedor' ? (
+        <ul className="list-disc space-y-1 pl-6">
+          <li>
+            <strong>Vendiste:</strong> el total de tus ventas.
+          </li>
+          <li>
+            <strong>Fiado:</strong> cuánto de eso quedó fiado.
+          </li>
+        </ul>
+      ) : (
+        <ul className="list-disc space-y-1 pl-6">
+          <li>
+            <strong>Ventas:</strong> todo lo vendido (pagado y fiado).
+          </li>
+          <li>
+            <strong>Gastos:</strong> lo que salió de la caja (gastos fijos, variables y pagos a proveedores; sin los
+            retiros del dueño).
+          </li>
+          <li>
+            <strong>Balance:</strong> ventas menos gastos.
+          </li>
+        </ul>
+      )}
+      <p>
+        Debajo están los botones <strong>Nueva venta</strong>
+        {encargado && (
+          <>
+            {' '}
+            y <strong>Nuevo gasto</strong>
+          </>
+        )}
+        , para cargar todo rápido.
+      </p>
+    </>
+  )
+}
+
 function Vender() {
   const { dueno } = useApp()
   return (
     <>
-      <p>Las ventas se cargan a mano: el sistema no cobra ni hace facturas, solo lleva la cuenta.</p>
+      <p>
+        Funciona igual que en Treinta. Las ventas se cargan a mano: el sistema no cobra ni hace facturas, solo lleva la
+        cuenta.
+      </p>
       <Pasos>
         <li>
-          Tocá <Ir to="/ventas/nueva">Registrar venta</Ir>.{dueno && ' Elegí en qué local se vendió.'}
+          Tocá <Ir to="/ventas/nueva">Nueva venta</Ir> (está en el Inicio y en Ventas).
+          {dueno && ' Arriba elegí en qué local se vendió.'}
         </li>
         <li>
-          Buscá el producto por nombre o código y tocalo (o apretá Enter para el primero). Con + y − cambiás la
-          cantidad. El precio se puede cambiar si hiciste un precio especial.
+          <strong>Venta de productos:</strong> tocá cada producto en la grilla para sumarlo a la canasta (cada toque
+          suma uno; con − y + cambiás la cantidad). Podés buscar por nombre o código o filtrar por categoría. Abajo ves
+          cuántos productos llevás y el total.
+          <br />
+          <strong>Venta libre:</strong> para algo que no está en el stock o para cargar un total rápido. Solo ponés el
+          valor y qué se vendió. No descuenta stock.
         </li>
-        <li>Elegí el medio de pago. Si hubo descuento, ponelo en pesos.</li>
-        <li>Guardá. El stock baja solo y el cobro entra en la caja del local.</li>
+        <li>
+          Tocá <strong>Continuar</strong>. Ahí podés cambiar cantidades o hacer un precio especial, y elegís si la venta
+          fue <strong>pagada</strong> (con qué medio de pago) o <strong>fiada</strong> (queda debiendo; hay que poner a
+          quién).
+        </li>
+        <li>
+          Si querés, poné el cliente y su celular, un descuento o una nota, y tocá <strong>Crear venta</strong>.
+        </li>
+        <li>
+          Listo: podés mandarle el comprobante por WhatsApp al cliente o arrancar otra venta. El stock baja solo y, si
+          fue pagada, la plata entra en la caja del local.
+        </li>
       </Pasos>
       <p>
         Si no alcanza el stock, el sistema avisa pero deja guardar: el stock queda en negativo hasta que alguien cuente
@@ -253,6 +318,31 @@ function Vender() {
       <Tip>
         Para corregir una venta mal cargada, anulala en Ventas (dueño o encargado) y cargala de nuevo: los productos
         vuelven al stock y el cobro sale de la caja.
+      </Tip>
+    </>
+  )
+}
+
+function Fiados() {
+  return (
+    <>
+      <p>
+        Cuando un cliente se lleva algo y paga después, cargá la venta como <strong>fiada</strong>. Queda en{' '}
+        <Ir to="/fiados">Fiados</Ir> con lo que debe, hasta que pague todo.
+      </p>
+      <ul className="list-disc space-y-1 pl-6">
+        <li>
+          <strong>Cobrar:</strong> cuando paga, tocá Cobrar, poné cuánto (puede ser una parte) y con qué medio. La plata
+          entra en la caja del local. Cuando paga todo, sale de la lista.
+        </li>
+        <li>
+          <strong>Recordar:</strong> abre WhatsApp con un mensaje listo que le recuerda cuánto debe. Si cargaste su
+          celular en la venta, va directo a su chat.
+        </li>
+      </ul>
+      <Tip>
+        Una venta fiada cuenta como vendida el día que se hizo (en Finanzas y en el punto de equilibrio), aunque la
+        plata entre después. En Finanzas ves el total que te deben.
       </Tip>
     </>
   )
@@ -390,10 +480,16 @@ function Finanzas() {
   return (
     <>
       <p>
-        <Ir to="/finanzas">Finanzas</Ir> muestra si el mes deja ganancia. Con &quot;Todos los locales&quot; ves el
+        <Ir to="/finanzas">Finanzas</Ir> muestra si el negocio deja ganancia. Arriba elegís{' '}
+        <strong>Día, Semana o Mes</strong> y con las flechas vas para atrás. Con &quot;Todos los locales&quot; ves el
         negocio completo y la comparación entre locales; eligiendo un local, solo lo de ese local.
       </p>
-      <p>Cómo se calcula el resultado del mes:</p>
+      <p>
+        Los gastos fijos y tu sueldo son mensuales, así que en un día o una semana se cuenta la parte que corresponde:
+        si el alquiler es {money(300000)} y el mes tiene 30 días, un día carga {money(10000)} y una semana{' '}
+        {money(70000)}. Así ves si hoy o esta semana ya cubriste lo que te cuesta abrir.
+      </p>
+      <p>Cómo se calcula el resultado:</p>
       <Cuenta
         label="Cómo se calcula el resultado"
         filas={[

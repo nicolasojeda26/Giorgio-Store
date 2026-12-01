@@ -1,8 +1,9 @@
 import { useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { ArrowDownLeft, ArrowUpRight, Plus, Trash2 } from 'lucide-react'
 import { useApp, useData } from '../lib/app.jsx'
-import { CATEGORIAS, CUENTAS, day, money, thisMonth, today } from '../lib/format.js'
-import MonthPicker from '../components/MonthPicker.jsx'
+import { CATEGORIAS, CUENTAS, day, esActual, money, periodoHoy, today } from '../lib/format.js'
+import PeriodPicker from '../components/PeriodPicker.jsx'
 import {
   Button,
   Chips,
@@ -29,10 +30,12 @@ const DEL_DUENO = ['aporte', 'retiro']
 export default function Caja() {
   const { run, dueno, sucursal, nombreLocal } = useApp()
   const todos = dueno && !sucursal
-  const [mes, setMes] = useState(thisMonth())
-  const { data, error } = useData('caja', { mes })
+  const [per, setPer] = useState(periodoHoy('dia'))
+  const { data, error } = useData('caja', per)
   const gastos = useData('gastosFijos')
-  const [nuevo, setNuevo] = useState(null)
+  // Desde el Inicio se puede abrir directo "Nuevo gasto" (/caja?nuevo=gasto).
+  const [params, setParams] = useSearchParams()
+  const [nuevo, setNuevo] = useState(params.get('nuevo') === 'gasto' ? { tipo: 'egreso' } : null)
   const [borrar, setBorrar] = useState(null)
   const [cuenta, setCuenta] = useState('todas')
   const [busy, setBusy] = useState(false)
@@ -78,7 +81,7 @@ export default function Caja() {
         movimiento para igualarlos.
       </p>
 
-      {pendientes.length > 0 && mes === thisMonth() && (
+      {pendientes.length > 0 && esActual(per) && (
         <section className={`${cardClass} mt-4 p-5`} aria-labelledby="pendientes">
           <h2 id="pendientes" className="font-display text-[1.5rem]">
             Gastos fijos sin pagar este mes
@@ -118,7 +121,7 @@ export default function Caja() {
       )}
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-        <MonthPicker value={mes} onChange={setMes} />
+        <PeriodPicker value={per} onChange={setPer} />
         <p className="text-sm text-mute-ink">
           Entró <strong className="text-ok">{money(entradas)}</strong> · salió{' '}
           <strong className="text-danger">{money(salidas)}</strong>
@@ -139,7 +142,7 @@ export default function Caja() {
       {error && <p className="mt-4 text-danger">{error}</p>}
       {data && movimientos.length === 0 && (
         <div className="mt-4">
-          <Empty title="Sin movimientos">No hay movimientos en este mes.</Empty>
+          <Empty title="Sin movimientos">No hay movimientos en este período.</Empty>
         </div>
       )}
       <ul className="mt-4 divide-y divide-line rounded-md border border-line bg-white/55">
@@ -190,7 +193,14 @@ export default function Caja() {
         })}
       </ul>
 
-      <Movimiento inicial={nuevo} gastos={gastos.data ?? []} onClose={() => setNuevo(null)} />
+      <Movimiento
+        inicial={nuevo}
+        gastos={gastos.data ?? []}
+        onClose={() => {
+          setNuevo(null)
+          if (params.has('nuevo')) setParams({}, { replace: true })
+        }}
+      />
       <Confirm
         open={Boolean(borrar)}
         title="¿Borrar este movimiento?"

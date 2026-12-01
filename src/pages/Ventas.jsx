@@ -2,16 +2,17 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { Plus } from 'lucide-react'
 import { useApp, useData } from '../lib/app.jsx'
-import { day, money, thisMonth } from '../lib/format.js'
-import MonthPicker from '../components/MonthPicker.jsx'
+import { day, delPeriodo, money, periodoHoy } from '../lib/format.js'
+import PeriodPicker from '../components/PeriodPicker.jsx'
 import { Button, Confirm, Empty, PageHeader, Stat, cardClass } from '../components/ui.jsx'
 
 export default function Ventas() {
   const { usuario, dueno, encargado, sucursal, nombreLocal, run, notify } = useApp()
   const todos = dueno && !sucursal
   const { state } = useLocation()
-  const [mes, setMes] = useState(thisMonth())
-  const { data, error } = useData('ventas', { mes })
+  // Como en Treinta, arranca mostrando las ventas de hoy.
+  const [per, setPer] = useState(periodoHoy('dia'))
+  const { data, error } = useData('ventas', per)
   const [anular, setAnular] = useState(null)
   const [busy, setBusy] = useState(false)
 
@@ -46,7 +47,7 @@ export default function Ventas() {
         }
       >
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <MonthPicker value={mes} onChange={setMes} />
+          <PeriodPicker value={per} onChange={setPer} />
           <Link to="/ventas/nueva" className="btn btn-gold w-full sm:hidden">
             <Plus size={18} strokeWidth={2} aria-hidden="true" />
             Registrar venta
@@ -56,7 +57,7 @@ export default function Ventas() {
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Stat
-          label={usuario.rol === 'vendedor' ? 'Vendiste en el mes' : 'Vendido en el mes'}
+          label={`${usuario.rol === 'vendedor' ? 'Vendiste' : 'Vendido'} ${per.periodo === 'dia' ? 'en el día' : delPeriodo(per.periodo).replace('del ', 'en el ').replace('de la ', 'en la ')}`}
           value={money(total)}
           hint={validas.length === 1 ? '1 venta' : `${validas.length} ventas`}
         />
@@ -72,7 +73,7 @@ export default function Ventas() {
       {error && <p className="mt-4 text-danger">{error}</p>}
       {data && ventas.length === 0 && (
         <div className="mt-4">
-          <Empty title="Sin ventas este mes">Las ventas que se registren aparecen acá.</Empty>
+          <Empty title="Sin ventas en este período">Las ventas que se registren aparecen acá.</Empty>
         </div>
       )}
 
@@ -85,6 +86,14 @@ export default function Ventas() {
                   Venta {v.numero}
                   {v.estado === 'anulada' && (
                     <span className="ml-2 text-sm font-bold uppercase text-danger">Anulada</span>
+                  )}
+                  {v.estado === 'ok' && v.estado_pago === 'fiada' && (
+                    <Link
+                      to="/fiados"
+                      className="ml-2 rounded-full bg-gold/30 px-2 py-0.5 text-xs font-bold uppercase text-ink underline-offset-2 hover:underline"
+                    >
+                      Fiada · debe {money(v.total - v.cobrado)}
+                    </Link>
                   )}
                 </p>
                 <p className="text-sm text-mute-ink">

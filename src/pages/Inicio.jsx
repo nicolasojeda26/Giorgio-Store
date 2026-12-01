@@ -1,16 +1,26 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { CircleAlert, Plus, TriangleAlert } from 'lucide-react'
+import { CircleAlert, Minus, Plus, TriangleAlert } from 'lucide-react'
 import { useApp, useData } from '../lib/app.jsx'
-import { day, money, percent, today } from '../lib/format.js'
-import { Stat, cardClass } from '../components/ui.jsx'
+import { day, delPeriodo, money, percent, periodoHoy, today } from '../lib/format.js'
+import { Chips, Stat, cardClass } from '../components/ui.jsx'
+
+const PERIODOS = [
+  { value: 'dia', label: 'Hoy' },
+  { value: 'semana', label: 'Semana' },
+  { value: 'mes', label: 'Mes' },
+]
 
 export default function Inicio() {
-  const { usuario, dueno, inicio, sucursal, nombreLocal } = useApp()
+  const { usuario, dueno, encargado, inicio, sucursal, nombreLocal } = useApp()
   const nombre = usuario.nombre.split(' ')[0]
-  // El dueño ve el mes (del local elegido o de los dos); el resto, lo del día y el stock de su local.
-  const { data: fin } = useData(dueno ? 'finanzas' : null)
+  // Balance de hoy, la semana o el mes (como el inicio de Treinta). El dueño ve además el resultado y el punto de
+  // equilibrio de ese mismo período.
+  const [periodo, setPeriodo] = useState('dia')
+  const per = periodoHoy(periodo)
+  const { data: bal } = useData('balance', per)
+  const { data: fin } = useData(dueno ? 'finanzas' : null, per)
   const todos = dueno && !sucursal
-  const ventasHoy = `${inicio.hoy.ventas} ${inicio.hoy.ventas === 1 ? 'venta' : 'ventas'}`
 
   return (
     <>
@@ -27,27 +37,76 @@ export default function Inicio() {
             ¿Dudas? Mirá la guía de uso
           </Link>
         </div>
-        <Link to="/ventas/nueva" className="btn btn-gold w-full sm:w-auto">
-          <Plus size={18} strokeWidth={2} aria-hidden="true" />
-          Registrar venta
-        </Link>
       </header>
 
-      <section aria-label="Hoy" className="grid gap-3 sm:grid-cols-2">
-        <Stat
-          tone="dark"
-          label={usuario.rol === 'vendedor' ? 'Vendiste hoy' : 'Vendido hoy'}
-          value={money(inicio.hoy.total)}
-          hint={ventasHoy}
-        />
-        {dueno ? (
-          <Mes fin={fin} local={!todos} />
-        ) : (
-          <Stat label="Productos con stock bajo" value={inicio.stockBajo.length} />
-        )}
+      <section aria-labelledby="balance" className="rounded-md bg-ink p-5 text-paper">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="balance" className="font-display text-[1.75rem]">
+            Balance
+          </h2>
+          <div className="[&_button[aria-pressed=false]]:border-paper/30 [&_button[aria-pressed=false]]:text-paper [&_button[aria-pressed=true]]:border-gold [&_button[aria-pressed=true]]:bg-gold [&_button[aria-pressed=true]]:text-ink">
+            <Chips label="Período del balance" value={periodo} onChange={setPeriodo} options={PERIODOS} />
+          </div>
+        </div>
+        <dl className={`mt-4 grid grid-cols-2 gap-4 ${usuario.rol === 'vendedor' ? '' : 'sm:grid-cols-3'}`}>
+          <div>
+            <dt className="text-sm text-mute">{usuario.rol === 'vendedor' ? 'Vendiste' : 'Ventas'}</dt>
+            <dd className="price text-[1.625rem] text-gold sm:text-[2rem]">{bal ? money(bal.ventas) : '…'}</dd>
+            {bal && <dd className="text-xs text-mute">{bal.cantidad === 1 ? '1 venta' : `${bal.cantidad} ventas`}</dd>}
+          </div>
+          {usuario.rol === 'vendedor' ? (
+            <div>
+              <dt className="text-sm text-mute">Fiado</dt>
+              <dd className="price text-[1.5rem] sm:text-[2rem]">{bal ? money(bal.fiado) : '…'}</dd>
+            </div>
+          ) : (
+            <>
+              <div>
+                <dt className="text-sm text-mute">Gastos</dt>
+                <dd className="price text-[1.625rem] text-danger-bright sm:text-[2rem]">
+                  {bal ? money(bal.gastos) : '…'}
+                </dd>
+              </div>
+              <div className="col-span-2 border-t border-ink-3 pt-3 sm:col-span-1 sm:border-0 sm:pt-0">
+                <dt className="text-sm text-mute">Balance</dt>
+                <dd
+                  className={`price text-[1.5rem] sm:text-[2rem] ${bal && bal.balance < 0 ? 'text-danger-bright' : ''}`}
+                >
+                  {bal ? money(bal.balance) : '…'}
+                </dd>
+              </div>
+            </>
+          )}
+        </dl>
+        <div className={`mt-5 grid gap-3 ${encargado ? 'grid-cols-2' : ''}`}>
+          <Link to="/ventas/nueva" className="btn btn-gold w-full whitespace-nowrap px-3">
+            <Plus size={18} strokeWidth={2} aria-hidden="true" />
+            Nueva venta
+          </Link>
+          {encargado && (
+            <Link
+              to="/caja?nuevo=gasto"
+              className="btn w-full whitespace-nowrap border border-paper/40 px-3 text-paper hover:border-paper"
+            >
+              <Minus size={18} strokeWidth={2} aria-hidden="true" />
+              Nuevo gasto
+            </Link>
+          )}
+        </div>
       </section>
 
-      {todos && fin && fin.porLocal.length > 1 && <PorLocal locales={fin.porLocal} />}
+      {dueno ? (
+        <section aria-label="Resultado" className="mt-4 grid gap-3 sm:grid-cols-2">
+          <Mes fin={fin} local={!todos} periodo={periodo} />
+          <Stat label="Productos con stock bajo" value={inicio.stockBajo.length} />
+        </section>
+      ) : (
+        <section aria-label="Stock" className="mt-4 grid gap-3 sm:grid-cols-2">
+          <Stat label="Productos con stock bajo" value={inicio.stockBajo.length} />
+        </section>
+      )}
+
+      {todos && fin && fin.porLocal.length > 1 && <PorLocal locales={fin.porLocal} periodo={periodo} />}
       {dueno && fin && <Equilibrio fin={fin} local={!todos} />}
 
       <section aria-labelledby="bajo" className={`${cardClass} mt-4 p-5`}>
@@ -85,11 +144,11 @@ export default function Inicio() {
   )
 }
 
-function Mes({ fin, local }) {
+function Mes({ fin, local, periodo }) {
   const r = fin?.resumen
   return (
     <Stat
-      label={local ? 'Resultado del local en el mes' : 'Resultado del mes'}
+      label={`Resultado ${local ? 'del local ' : ''}${periodo === 'dia' ? 'de hoy' : delPeriodo(periodo)}`}
       value={r ? money(r.resultado) : '…'}
       tone={r ? (r.resultado >= 0 ? 'ok' : 'danger') : 'default'}
       hint={r ? `Vendido ${money(r.ventas)} · margen ${percent(r.margenContribucion)}` : 'Calculando…'}
@@ -98,12 +157,12 @@ function Mes({ fin, local }) {
 }
 
 /** Con "Todos los locales": cómo viene cada uno en el mes. */
-function PorLocal({ locales }) {
+function PorLocal({ locales, periodo }) {
   return (
     <section aria-labelledby="por-local" className={`${cardClass} mt-4 p-5`}>
       <div className="flex items-baseline justify-between gap-2">
         <h2 id="por-local" className="font-display text-[1.5rem]">
-          Locales este mes
+          Locales {periodo === 'dia' ? 'hoy' : periodo === 'semana' ? 'esta semana' : 'este mes'}
         </h2>
         <Link to="/finanzas" className="text-sm font-semibold underline underline-offset-4">
           Comparar
@@ -127,6 +186,7 @@ function PorLocal({ locales }) {
 
 function Equilibrio({ fin, local }) {
   const pe = fin.resumen.equilibrio
+  const cuando = { dia: 'hoy', semana: 'esta semana', mes: 'este mes' }[fin.periodo]
   return (
     <section aria-labelledby="pe" className={`${cardClass} mt-4 p-5`}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -140,14 +200,14 @@ function Equilibrio({ fin, local }) {
       {!pe.posible ? (
         <p className="mt-2 flex gap-2 text-mute-ink">
           <CircleAlert size={18} strokeWidth={2} className="mt-0.5 shrink-0" />
-          Todavía no hay ventas este mes para calcularlo. También podés estimarlo en Calculadoras.
+          Todavía no hay ventas {cuando} para calcularlo. También podés estimarlo en Calculadoras.
         </p>
       ) : (
         <>
           <p className="mt-2 text-mute-ink">
             {local
-              ? `Para cubrir los gastos fijos del local (${money(pe.fijos)}) este mes hay que vender `
-              : `Para cubrir todos los gastos fijos y tu sueldo (${money(pe.fijos)}) este mes hay que vender `}
+              ? `Para cubrir los gastos fijos del local (${money(pe.fijos)}) ${cuando} hay que vender `
+              : `Para cubrir los gastos fijos y tu sueldo (${money(pe.fijos)}) ${cuando} hay que vender `}
             <strong className="text-ink">{money(pe.ventas)}</strong>
             {pe.unidades ? ` (unas ${pe.unidades} unidades)` : ''}.
           </p>
@@ -166,7 +226,7 @@ function Equilibrio({ fin, local }) {
           </div>
           <p className="mt-2 text-sm text-mute-ink">
             {pe.avance >= 1
-              ? 'Ya se cubrieron los gastos del mes: de acá en adelante es ganancia.'
+              ? `Ya se cubrieron los gastos ${delPeriodo(fin.periodo)}: de acá en adelante es ganancia.`
               : `Vas ${percent(pe.avance)}. Faltan ${money(pe.falta)} en ventas.`}
           </p>
         </>

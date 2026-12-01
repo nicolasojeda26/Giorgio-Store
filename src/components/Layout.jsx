@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
   ArrowLeftRight,
   BookOpen,
+  HandCoins,
   Calculator,
   ChartColumn,
   House,
@@ -24,6 +25,7 @@ const NAV = [
   { to: '/', label: 'Inicio', icon: House, end: true },
   { to: '/ventas', label: 'Ventas', icon: Receipt },
   { to: '/productos', label: 'Stock', icon: Package },
+  { to: '/fiados', label: 'Fiados', icon: HandCoins },
   { to: '/traspasos', label: 'Traspasos', icon: ArrowLeftRight, rol: 'encargado' },
   { to: '/compras', label: 'Compras', icon: Truck, rol: 'dueno' },
   { to: '/caja', label: 'Caja', icon: Wallet, rol: 'encargado' },

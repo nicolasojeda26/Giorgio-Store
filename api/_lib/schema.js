@@ -1,6 +1,6 @@
 // Esquema de la base. Se crea solo la primera vez que una función usa la base; cada cambio futuro
 // del esquema sube SCHEMA_VERSION y agrega sentencias idempotentes.
-export const SCHEMA_VERSION = '3'
+export const SCHEMA_VERSION = '4'
 
 // Gastos fijos con los que arranca: generales del negocio y, en cada local, los propios (todos en $0, editables).
 const GASTOS_INICIALES = `insert into gastos_fijos (nombre, monto, orden, sucursal_id)
@@ -271,6 +271,27 @@ export const SCHEMA = [
      nombre      text not null,
      cantidad    int not null check (cantidad > 0)
    )`,
+  // ---------- Ventas fiadas (se pagan después) y sus cobros ----------
+  // estado_pago: pagada (se cobró al vender) o fiada (queda debiendo el cliente hasta que se cobre todo).
+  `alter table ventas add column if not exists estado_pago text not null default 'pagada'`,
+  'alter table ventas drop constraint if exists ventas_estado_pago_check',
+  "alter table ventas add constraint ventas_estado_pago_check check (estado_pago in ('pagada', 'fiada'))",
+  `alter table ventas add column if not exists telefono text not null default ''`,
+  `create table if not exists cobros (
+     id            uuid primary key default gen_random_uuid(),
+     venta_id      uuid not null references ventas (id) on delete cascade,
+     sucursal_id   uuid not null references sucursales (id),
+     fecha         date not null default current_date,
+     monto         int  not null check (monto > 0),
+     medio_pago_id uuid references medios_pago (id) on delete set null,
+     medio_nombre  text not null,
+     comision      int  not null default 0,
+     usuario_id    uuid references usuarios (id) on delete set null,
+     created_at    timestamptz not null default now()
+   )`,
+  'create index if not exists cobros_venta_idx on cobros (venta_id)',
+  'alter table caja add column if not exists cobro_id uuid references cobros (id) on delete cascade',
+
   // ---------- Operaciones que tocan varias tablas: cada una en un solo paso ----------
   // Lo que se lleva el medio de pago (misma cuenta que descuentoMedio() en shared/finanzas.js).
   `create or replace function descuento_medio(p_total int, p_medio uuid)
@@ -298,23 +319,31 @@ export const SCHEMA = [
    end
    $$`,
 
-  // Venta cargada a mano en un local: guarda la venta con el costo del momento, descuenta stock de ese local
-  // y anota el cobro en su caja.
+  // Venta cargada a mano en un local. Cada ítem es un producto del stock o un ítem libre (sin producto: solo
+  // concepto y precio, como la "venta libre"). Guarda el costo del momento y descuenta stock del local.
+  // Pagada: el cobro (neto de la comisión del medio) entra en la caja. Fiada: no entra nada hasta que se cobre.
   `create or replace function registrar_venta(p jsonb)
    returns uuid language plpgsql as $$
    declare
      v_id uuid;
      v_medio medios_pago%rowtype;
      v_sucursal uuid := (p->>'sucursal_id')::uuid;
+     v_usuario uuid := (p->>'usuario_id')::uuid;
+     v_fiada boolean := coalesce((p->>'fiada')::boolean, false);
      v_subtotal int;
      v_descuento int := coalesce((p->>'descuento')::int, 0);
      v_total int;
-     v_comision int;
+     v_comision int := 0;
      it record;
+     v_prod productos%rowtype;
    begin
      if not exists (select 1 from sucursales where id = v_sucursal and activo) then raise exception 'sucursal_invalida'; end if;
-     select * into v_medio from medios_pago where id = (p->>'medio_pago_id')::uuid and activo;
-     if not found then raise exception 'medio_invalido'; end if;
+     if not v_fiada then
+       select * into v_medio from medios_pago where id = (p->>'medio_pago_id')::uuid and activo;
+       if not found then raise exception 'medio_invalido'; end if;
+     elsif coalesce(trim(p->>'cliente'), '') = '' then
+       raise exception 'fiado_sin_cliente';
+     end if;
      if exists (select 1 from jsonb_array_elements(p->'items') i
                   join productos pr on pr.id = (i->>'producto_id')::uuid where not pr.activo) then
        raise exception 'producto_pausado';
@@ -325,31 +354,35 @@ export const SCHEMA = [
      if v_subtotal <= 0 then raise exception 'venta_vacia'; end if;
      if v_descuento < 0 or v_descuento > v_subtotal then raise exception 'descuento_invalido'; end if;
      v_total := v_subtotal - v_descuento;
-     v_comision := descuento_medio(v_total, v_medio.id);
+     if not v_fiada then v_comision := descuento_medio(v_total, v_medio.id); end if;
 
-     insert into ventas (sucursal_id, fecha, cliente, medio_pago_id, medio_nombre, cuenta, subtotal, descuento, total, costo,
-                         comision, nota, usuario_id)
-     values (v_sucursal, coalesce((p->>'fecha')::date, current_date), coalesce(p->>'cliente', ''), v_medio.id, v_medio.nombre,
-             v_medio.cuenta, v_subtotal, v_descuento, v_total, 0, v_comision, coalesce(p->>'nota', ''), (p->>'usuario_id')::uuid)
+     insert into ventas (sucursal_id, fecha, cliente, telefono, medio_pago_id, medio_nombre, cuenta, subtotal, descuento,
+                         total, costo, comision, nota, usuario_id, estado_pago)
+     values (v_sucursal, coalesce((p->>'fecha')::date, current_date), coalesce(p->>'cliente', ''),
+             coalesce(p->>'telefono', ''), case when v_fiada then null else v_medio.id end,
+             case when v_fiada then 'Fiado' else v_medio.nombre end, case when v_fiada then '' else v_medio.cuenta end,
+             v_subtotal, v_descuento, v_total, 0, v_comision, coalesce(p->>'nota', ''), v_usuario,
+             case when v_fiada then 'fiada' else 'pagada' end)
      returning id into v_id;
 
-     for it in
-       select pr.id, pr.nombre, pr.costo, (i->>'cantidad')::int as cantidad, (i->>'precio_unit')::int as precio_unit
-         from jsonb_array_elements(p->'items') i
-         join productos pr on pr.id = (i->>'producto_id')::uuid
-     loop
-       insert into venta_items (venta_id, producto_id, nombre, cantidad, precio_unit, costo_unit)
-       values (v_id, it.id, it.nombre, it.cantidad, it.precio_unit, it.costo);
-       perform cambiar_stock(it.id, v_sucursal, -it.cantidad, 'venta', 'Venta', v_id, (p->>'usuario_id')::uuid, it.costo);
+     for it in select i from jsonb_array_elements(p->'items') i loop
+       if it.i->>'producto_id' is null then
+         if coalesce(trim(it.i->>'nombre'), '') = '' then raise exception 'libre_sin_concepto'; end if;
+         insert into venta_items (venta_id, producto_id, nombre, cantidad, precio_unit, costo_unit)
+         values (v_id, null, left(trim(it.i->>'nombre'), 120), (it.i->>'cantidad')::int, (it.i->>'precio_unit')::int,
+                 coalesce((it.i->>'costo_unit')::int, 0));
+       else
+         select * into v_prod from productos where id = (it.i->>'producto_id')::uuid;
+         if not found then raise exception 'producto_invalido'; end if;
+         insert into venta_items (venta_id, producto_id, nombre, cantidad, precio_unit, costo_unit)
+         values (v_id, v_prod.id, v_prod.nombre, (it.i->>'cantidad')::int, (it.i->>'precio_unit')::int, v_prod.costo);
+         perform cambiar_stock(v_prod.id, v_sucursal, -(it.i->>'cantidad')::int, 'venta', 'Venta', v_id, v_usuario, v_prod.costo);
+       end if;
      end loop;
-
-     if (select count(*) from venta_items where venta_id = v_id) <> jsonb_array_length(p->'items') then
-       raise exception 'producto_invalido';
-     end if;
 
      update ventas set costo = (select coalesce(sum(cantidad * costo_unit), 0) from venta_items where venta_id = v_id)
       where id = v_id;
-     if v_total - v_comision > 0 then
+     if not v_fiada and v_total - v_comision > 0 then
        insert into caja (sucursal_id, fecha, tipo, cuenta, monto, categoria, descripcion, venta_id, usuario_id)
        select sucursal_id, fecha, 'ingreso', cuenta, v_total - v_comision, 'venta',
               'Venta ' || numero || case when v_comision > 0 then ' (descontada la comisión de ' || v_medio.nombre || ')' else '' end,
@@ -360,7 +393,43 @@ export const SCHEMA = [
    end
    $$`,
 
-  // Anular una venta: vuelve el stock al local y saca el cobro de la caja.
+  // Cobro (total o parcial) de una venta fiada: entra a la caja del local, neto de la comisión del medio.
+  // Cuando se cobra todo, la venta pasa a pagada.
+  `create or replace function registrar_cobro(p jsonb)
+   returns int language plpgsql as $$
+   declare
+     v ventas%rowtype;
+     v_medio medios_pago%rowtype;
+     v_monto int := (p->>'monto')::int;
+     v_saldo int;
+     v_comision int;
+     v_cobro uuid;
+   begin
+     select * into v from ventas where id = (p->>'venta_id')::uuid and estado = 'ok' for update;
+     if not found or v.estado_pago <> 'fiada' then raise exception 'fiado_invalido'; end if;
+     select * into v_medio from medios_pago where id = (p->>'medio_pago_id')::uuid and activo;
+     if not found then raise exception 'medio_invalido'; end if;
+     v_saldo := v.total - coalesce((select sum(monto) from cobros where venta_id = v.id), 0);
+     if v_monto is null or v_monto <= 0 or v_monto > v_saldo then raise exception 'cobro_invalido'; end if;
+     v_comision := descuento_medio(v_monto, v_medio.id);
+     insert into cobros (venta_id, sucursal_id, fecha, monto, medio_pago_id, medio_nombre, comision, usuario_id)
+     values (v.id, v.sucursal_id, coalesce((p->>'fecha')::date, current_date), v_monto, v_medio.id, v_medio.nombre,
+             v_comision, (p->>'usuario_id')::uuid)
+     returning id into v_cobro;
+     update ventas set comision = comision + v_comision,
+                       estado_pago = case when v_monto = v_saldo then 'pagada' else 'fiada' end
+      where id = v.id;
+     if v_monto - v_comision > 0 then
+       insert into caja (sucursal_id, fecha, tipo, cuenta, monto, categoria, descripcion, venta_id, cobro_id, usuario_id)
+       values (v.sucursal_id, coalesce((p->>'fecha')::date, current_date), 'ingreso', v_medio.cuenta, v_monto - v_comision,
+               'cobro_fiado', 'Cobro de la venta ' || v.numero || coalesce(' (' || nullif(v.cliente, '') || ')', ''),
+               v.id, v_cobro, (p->>'usuario_id')::uuid);
+     end if;
+     return v_saldo - v_monto;
+   end
+   $$`,
+
+  // Anular una venta: vuelve el stock al local y saca de la caja el cobro (y los cobros de un fiado).
   `create or replace function anular_venta(p_id uuid, p_usuario uuid)
    returns boolean language plpgsql as $$
    declare it record; v_sucursal uuid;
@@ -371,6 +440,7 @@ export const SCHEMA = [
        perform cambiar_stock(it.producto_id, v_sucursal, it.cantidad, 'anulacion', 'Venta anulada', p_id, p_usuario);
      end loop;
      delete from caja where venta_id = p_id;
+     delete from cobros where venta_id = p_id;
      return true;
    end
    $$`,

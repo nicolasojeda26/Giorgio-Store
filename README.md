@@ -6,11 +6,14 @@ No es una tienda ni una caja registradora: las ventas se cargan a mano y el sist
 
 ## Qué hace
 
+La carga de ventas copia el recorrido de **Treinta** (la app que usaban): grilla de productos → canasta → pagada o fiada → comprobante por WhatsApp. También hay **venta libre** (solo valor y concepto) y **fiados** con cobros parciales y recordatorio por WhatsApp. Finanzas, Caja y Ventas se ven por **día, semana o mes** (los gastos fijos mensuales se reparten por día).
+
 Funciona para **dos locales** (o más): cada uno tiene su stock, su caja y sus gastos fijos; los productos y los precios son los mismos. El dueño elige arriba con qué local trabaja o ve "Todos los locales".
 
 | Sección | Dueño | Encargado (su local) | Vendedor (su local) |
 |---|---|---|---|
 | **Inicio** | Vendido hoy, resultado del mes, cada local, punto de equilibrio, stock bajo, deudas | Vendido hoy en el local, stock bajo | Lo que vendió hoy, stock bajo |
+| **Inicio: Balance** | Ventas, gastos y balance de hoy, la semana o el mes; botones Nueva venta y Nuevo gasto (como Treinta) | Igual, de su local | Lo que vendió y lo fiado |
 | **Ventas** | Registrar (eligiendo el local), ver con costo y ganancia, anular | Registrar, ver las del local, anular | Registrar y ver las propias |
 | **Stock** | Productos con costo, precio y margen; stock de cada local; ingresar, contar, historial | Ingresar y contar en su local (sin costos) | Ingresar mercadería; ve el stock del otro local |
 | **Traspasos** | De cualquier local a otro; anular | Mandar mercadería desde su local | — |
