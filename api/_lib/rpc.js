@@ -216,7 +216,8 @@ async function cambiarContrasena({ actual, nueva }, usuario, sql) {
 const listarUsuarios = async (sql) =>
   json(
     await sql.query(
-      `select u.id, u.nombre, u.email, u.rol, u.sucursal_id, s.nombre as sucursal, u.activo, u.created_at
+      `select u.id, u.nombre, u.email, u.rol, u.sucursal_id, s.nombre as sucursal, u.activo, u.created_at,
+              (select max(created_at) from sesiones where usuario_id = u.id) as ultimo_ingreso
          from usuarios u left join sucursales s on s.id = u.sucursal_id
         order by array_position(array['dueno', 'encargado', 'vendedor'], u.rol), s.orden, lower(u.nombre)`,
     ),

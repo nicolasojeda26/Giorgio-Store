@@ -17,6 +17,7 @@ import {
   inputClass,
   selectClass,
 } from '../components/ui.jsx'
+import Ayuda from '../components/Ayuda.jsx'
 
 // Por defecto se calcula con el medio de pago que más descuenta: así el precio no queda corto.
 const masCaro = (medios) =>
@@ -40,6 +41,10 @@ export default function Calculadoras() {
           Para decidir precios con números claros. No guardan nada hasta que lo decidas.
         </p>
       </PageHeader>
+      <Ayuda id="calculadoras" guia="calculadoras">
+        Para decidir precios: elegí un producto y cuánto querés ganar, y te dice a cuánto venderlo con las comisiones
+        incluidas. No cambia nada hasta que toques "Usar este precio".
+      </Ayuda>
       <Chips
         label="Calculadora"
         value={tab}

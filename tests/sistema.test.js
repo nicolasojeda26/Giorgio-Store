@@ -325,8 +325,12 @@ test('caja por local: gastos del local y generales, saldos, y lo que puede hacer
   })
   assert.equal(proveedorManual.status, 400)
 
-  const { movimientos, saldos } = await s.encargada.ok('caja', {})
-  assert.ok(movimientos.every((m) => m.sucursal_id === centro))
+  // La encargada ve los gastos que se cargaron hoy en su local, sin saldos ni ventas (los números son del dueño).
+  const suCaja = await s.encargada.ok('caja', {})
+  assert.equal(suCaja.saldos, null)
+  assert.ok(suCaja.movimientos.length > 0)
+  assert.ok(suCaja.movimientos.every((m) => m.sucursal_id === centro && !m.venta_id && !m.compra_id))
+  const { movimientos, saldos } = await s.dueno.ok('caja', { sucursalId: centro })
   const venta = movimientos.find((m) => m.categoria === 'venta')
   assert.equal((await s.encargada.call('borrarMovimiento', { id: venta.id })).body.error.code, 'no_se_puede')
   assert.equal((await s.encargada.call('borrarMovimiento', { id: aporte.id })).body.error.code, 'no_se_puede')
@@ -604,8 +608,13 @@ test('períodos: finanzas por día y semana reparten los gastos fijos; balance',
   const b = await yo.ok('balance', { periodo: 'dia', fecha: hoy })
   assert.equal(b.balance, b.ventas - b.gastos)
   assert.ok(b.ventas > 0)
-  const bv = await vendedora.ok('balance', { periodo: 'dia', fecha: hoy })
-  assert.equal(bv.gastos, 0)
+  // El balance es solo del dueño; el vendedor ve cuántas ventas se cargaron hoy, sin el total en pesos.
+  assert.equal((await vendedora.call('balance', { periodo: 'dia', fecha: hoy })).status, 403)
+  const iv = await vendedora.ok('inicio')
+  assert.ok(iv.hoy.ventas > 0)
+  assert.equal(iv.hoy.total, null)
+  // Y solo las ventas de hoy, aunque pida otro período.
+  assert.ok((await vendedora.ok('ventas', { periodo: 'mes', fecha: '2026-01-01' })).length > 0)
   const ventasDia = await yo.ok('ventas', { periodo: 'dia', fecha: hoy })
   assert.ok(
     ventasDia.every(
@@ -676,7 +685,8 @@ test('clientes: se crean solos al vender, sin duplicar por mayúsculas, con hist
   const sofia = lista.find((c) => c.nombre === 'Sofía')
   assert.ok(sofia)
   assert.equal(lista.filter((c) => c.nombre.toLowerCase() === 'sofía').length, 1)
-  assert.deepEqual([sofia.compras, sofia.total, sofia.debe], [2, 60000, 25000])
+  // El vendedor no ve cuánto compró en total cada cliente (eso es del dueño); sí lo que debe, para cobrarle.
+  assert.deepEqual([sofia.compras, sofia.total, sofia.debe], [2, null, 25000])
   const ficha = await vendedora.ok('cliente', { id: sofia.id })
   assert.equal(ficha.compras.length, 2)
   // El vendedor no edita clientes; la encargada sí.
@@ -703,30 +713,36 @@ test('fotos: se guardan con el producto (sin Blob, embebidas) y se validan', asy
   assert.equal(mala.status, 400)
 })
 
-test('abrir y cerrar caja: arqueo del efectivo con sobrante o faltante y resumen del turno', async () => {
-  // Al abrir cuenta 50.000 en el cajón: la diferencia con el sistema queda anotada y desde ahí coinciden.
+test('abrir y cerrar caja: arqueo a ciegas para el empleado; el dueño ve el resumen y la diferencia', async () => {
+  const yo = client(s.deps, { ip: '10.0.0.12' })
+  await yo.ok('ingresar', { email: 'giorgio@mail.com', password: 'nueva-clave-1' })
+  // La vendedora abre contando 50.000: la diferencia con el sistema queda anotada.
   await vendedora.ok('abrirCaja', { contado: 50000 })
   assert.equal((await vendedora.call('abrirCaja', { contado: 0 })).body.error.code, 'caja_abierta')
   await vendedora.ok('registrarVenta', {
     venta: { medioPagoId: efectivoId, items: [{ nombre: 'Decant suelto', precio: 4000 }] },
   })
-  const t = await vendedora.ok('turno', {})
+  // Ella no ve cuánto debería haber ni los totales del turno.
+  const suyo = await vendedora.ok('turno', {})
+  assert.equal(suyo.esperado, null)
+  assert.ok(suyo.turno.id && !('ventas' in suyo.turno))
+  // El dueño sí.
+  const t = await yo.ok('turno', { sucursalId: centro })
   assert.equal(t.esperado, 50000 + 4000)
   assert.deepEqual([t.turno.ventas, t.turno.efectivoEntro], [4000, 4000])
   assert.ok(t.turno.porMedio.some((m) => m.medio === 'Efectivo' && m.total === 4000))
-  // Al cerrar faltan 500.
+  // Al cerrar faltan 500: ella solo recibe "listo"; la diferencia queda para el dueño.
   const cierre = await vendedora.ok('cerrarCaja', { contado: t.esperado - 500, nota: 'Cambio mal dado' })
-  assert.equal(cierre.diferencia, -500)
+  assert.deepEqual(cierre, { ok: true })
   const [falta] = await s.sql.query(
     "select tipo, monto from caja where categoria = 'diferencia_caja' order by created_at desc limit 1",
   )
   assert.deepEqual(falta, { tipo: 'egreso', monto: 500 })
-  assert.equal((await vendedora.ok('turno', {})).esperado, t.esperado - 500)
+  assert.equal((await yo.ok('turno', { sucursalId: centro })).esperado, t.esperado - 500)
   assert.equal((await vendedora.call('cerrarCaja', { contado: 0 })).body.error.code, 'caja_cerrada')
-  const yo = client(s.deps, { ip: '10.0.0.12' })
-  await yo.ok('ingresar', { email: 'giorgio@mail.com', password: 'nueva-clave-1' })
+  assert.equal((await vendedora.call('turnos', {})).status, 403)
   const turnos = await yo.ok('turnos', { sucursalId: centro })
-  assert.equal(turnos[0].nota, 'Cambio mal dado')
+  assert.deepEqual([turnos[0].nota, turnos[0].contado - turnos[0].esperado], ['Cambio mal dado', -500])
   // Reporte por empleado en finanzas.
   const fin = await yo.ok('finanzas', {})
   assert.ok(fin.porEmpleado.some((e) => e.nombre === 'Carla' && e.cantidad > 0))

@@ -17,6 +17,7 @@ import {
   cardClass,
   inputClass,
 } from '../components/ui.jsx'
+import Ayuda from '../components/Ayuda.jsx'
 
 // Stock bajo: igual que en el inicio (solo cuenta si tiene mínimo cargado, o si quedó en negativo).
 const esBajo = (stock, minimo) => (minimo > 0 && stock <= minimo) || stock < 0
@@ -75,6 +76,15 @@ export default function Productos() {
           )
         }
       />
+      <Ayuda id="stock" guia="stock">
+        <strong>Ingresar</strong> suma lo que llega al local.{' '}
+        {encargado && (
+          <>
+            <strong>Contar</strong> corrige el stock con lo que hay de verdad.{' '}
+          </>
+        )}
+        Abajo de cada producto ves cuánto hay en el otro local.
+      </Ayuda>
 
       {dueno && (
         <div className="mb-4 grid gap-3 sm:grid-cols-3">

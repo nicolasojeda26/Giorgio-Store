@@ -15,6 +15,7 @@ import {
   cardClass,
   inputClass,
 } from '../components/ui.jsx'
+import Ayuda from '../components/Ayuda.jsx'
 
 /** "3794 15-123456" -> "5493794123456" (número de WhatsApp argentino). */
 const whatsappNumero = (telefono) => {
@@ -53,15 +54,21 @@ export default function Fiados() {
           Lo que te deben los clientes por ventas fiadas. Cuando pagan, tocá Cobrar: la plata entra en la caja.
         </p>
       </PageHeader>
+      <Ayuda id="fiados" guia="fiados">
+        Cuando un cliente paga, tocá <strong>Cobrar</strong> y poné cuánto y con qué medio (puede ser una parte).{' '}
+        <strong>Recordar</strong> le manda un WhatsApp con lo que debe.
+      </Ayuda>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Stat
-          tone={total > 0 ? 'dark' : 'default'}
-          label="Te deben"
-          value={money(total)}
-          hint={clientes === 1 ? '1 cliente' : `${clientes} clientes`}
-        />
-      </div>
+      {dueno && (
+        <div className="mb-4 grid gap-3 sm:grid-cols-2">
+          <Stat
+            tone={total > 0 ? 'dark' : 'default'}
+            label="Te deben"
+            value={money(total)}
+            hint={clientes === 1 ? '1 cliente' : `${clientes} clientes`}
+          />
+        </div>
+      )}
 
       {error && <p className="mt-4 text-danger">{error}</p>}
       {data && lista.length === 0 && (

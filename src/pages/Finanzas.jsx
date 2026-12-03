@@ -20,6 +20,7 @@ import {
   inputClass,
   selectClass,
 } from '../components/ui.jsx'
+import Ayuda from '../components/Ayuda.jsx'
 
 export default function Finanzas() {
   const { sucursal, nombreLocal } = useApp()
@@ -33,6 +34,11 @@ export default function Finanzas() {
           <PeriodPicker value={per} onChange={setPer} />
         </div>
       </PageHeader>
+      <Ayuda id="finanzas" guia="finanzas">
+        Elegí Día, Semana o Mes. El <strong>resultado</strong> es lo que ganaste después de mercadería, comisiones y
+        gastos; el <strong>punto de equilibrio</strong>, cuánto hay que vender para no perder. Estos números los ves
+        solo vos.
+      </Ayuda>
       {error && <p className="text-danger">{error}</p>}
       {!data ? (
         <p className="text-mute-ink">Calculando…</p>

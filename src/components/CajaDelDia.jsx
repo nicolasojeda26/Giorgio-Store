@@ -43,7 +43,7 @@ export default function CajaDelDia() {
             </h2>
             <p className="text-sm text-mute-ink">
               {t
-                ? `Desde las ${hora(t.abierto_at)}${t.abrio ? `, la abrió ${t.abrio}` : ''} · vendido ${money(t.ventas)}`
+                ? `Desde las ${hora(t.abierto_at)}${t.abrio ? `, la abrió ${t.abrio}` : ''}${dueno ? ` · vendido ${money(t.ventas)}` : ''}`
                 : data.ultimo
                   ? `Última vez cerrada a las ${hora(data.ultimo.cerrado_at)}${data.ultimo.cerro ? ` por ${data.ultimo.cerro}` : ''}`
                   : 'Abrila al empezar el día, contando el efectivo del cajón.'}
@@ -71,7 +71,9 @@ function Arqueo({ modo, datos, onClose }) {
   const [busy, setBusy] = useState(false)
   const [cierre, setCierre] = useState(null)
   const t = datos.turno
-  const diferencia = contado === '' ? null : Number(contado) - datos.esperado
+  // Arqueo a ciegas: los empleados cuentan sin ver cuánto debería haber (eso lo ve el dueño, con la diferencia).
+  const ciego = datos.esperado === null
+  const diferencia = ciego || contado === '' ? null : Number(contado) - datos.esperado
   const close = () => {
     setContado('')
     setNota('')
@@ -101,25 +103,35 @@ function Arqueo({ modo, datos, onClose }) {
       {cierre ? (
         <div className="space-y-4">
           <p className="text-[1.125rem] font-semibold">Caja cerrada.</p>
-          <ResumenTurno t={cierre} />
-          <p className={`font-semibold ${cierre.diferencia === 0 ? 'text-ok' : 'text-danger'}`}>
-            {cierre.diferencia === 0
-              ? 'El efectivo coincide con el sistema.'
-              : cierre.diferencia > 0
-                ? `Sobraron ${money(cierre.diferencia)}: quedaron anotados en la caja.`
-                : `Faltaron ${money(-cierre.diferencia)}: quedaron anotados en la caja.`}
-          </p>
+          {ciego ? (
+            <p className="text-mute-ink">Listo, quedó guardado lo que contaste. El dueño ve el resumen del día.</p>
+          ) : (
+            <>
+              <ResumenTurno t={cierre} />
+              <p className={`font-semibold ${cierre.diferencia === 0 ? 'text-ok' : 'text-danger'}`}>
+                {cierre.diferencia === 0
+                  ? 'El efectivo coincide con el sistema.'
+                  : cierre.diferencia > 0
+                    ? `Sobraron ${money(cierre.diferencia)}: quedaron anotados en la caja.`
+                    : `Faltaron ${money(-cierre.diferencia)}: quedaron anotados en la caja.`}
+              </p>
+            </>
+          )}
           <Button onClick={close} className="w-full">
             Listo
           </Button>
         </div>
       ) : (
         <form noValidate onSubmit={onSubmit} className="space-y-5">
-          {modo === 'cerrar' && t && <ResumenTurno t={t} />}
-          <p className="text-mute-ink">
-            Según el sistema tendría que haber <strong className="text-ink">{money(datos.esperado)}</strong> en
-            efectivo. Contá el cajón y escribí cuánto hay.
-          </p>
+          {modo === 'cerrar' && t && !ciego && <ResumenTurno t={t} />}
+          {ciego ? (
+            <p className="text-mute-ink">Contá la plata en efectivo que hay en el cajón y escribí el total.</p>
+          ) : (
+            <p className="text-mute-ink">
+              Según el sistema tendría que haber <strong className="text-ink">{money(datos.esperado)}</strong> en
+              efectivo. Contá el cajón y escribí cuánto hay.
+            </p>
+          )}
           <Field id="arqueo-contado" label="Efectivo contado">
             <MoneyInput id="arqueo-contado" value={contado} onChange={setContado} />
           </Field>
@@ -130,7 +142,12 @@ function Arqueo({ modo, datos, onClose }) {
             </p>
           )}
           {modo === 'cerrar' && (
-            <Field id="arqueo-nota" label="Nota" optional hint="Por ejemplo: por qué faltó plata.">
+            <Field
+              id="arqueo-nota"
+              label="Nota"
+              optional
+              hint="Si pasó algo con la plata (un cambio mal dado, un retiro), anotalo."
+            >
               <input
                 id="arqueo-nota"
                 maxLength={200}

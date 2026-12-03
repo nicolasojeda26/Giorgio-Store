@@ -1,9 +1,11 @@
-import { Link } from 'react-router-dom'
+import { useEffect } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { Lightbulb } from 'lucide-react'
 import { useApp } from '../lib/app.jsx'
 import { money, percent } from '../lib/format.js'
 import { calcularPrecio, descuentoMedio, puntoEquilibrio, simularMes } from '../../shared/finanzas.js'
 import { PageHeader, cardClass } from '../components/ui.jsx'
+import { RolCard } from './Equipo.jsx'
 
 /*
  * Guía de uso. Cada rol ve solo lo que puede hacer. Los ejemplos con números se calculan con las mismas
@@ -55,6 +57,11 @@ const SECCIONES = [
 export default function Guia() {
   const { dueno, encargado } = useApp()
   const visibles = SECCIONES.filter((s) => s.rol === 'todos' || (s.rol === 'dueno' ? dueno : encargado))
+  // Los links "Ver en la guía" de cada pantalla llegan con #tema: se baja hasta ese tema.
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView()
+  }, [hash])
 
   return (
     <>
@@ -195,69 +202,87 @@ function Locales() {
       ) : (
         <p>Tu usuario trabaja siempre en tu local: lo que cargás queda ahí. Su nombre aparece arriba.</p>
       )}
-      <p>Hay tres tipos de usuario:</p>
-      <ul className="list-disc space-y-1 pl-6">
-        <li>
-          <strong>Dueño:</strong> ve y hace todo, en los dos locales.
-        </li>
-        <li>
-          <strong>Encargado:</strong> maneja su local: ventas (y anularlas), stock y conteos, traspasos al otro local y
-          la caja del local. No ve costos ni finanzas.
-        </li>
-        <li>
-          <strong>Vendedor:</strong> registra ventas e ingresa mercadería en su local. Ve solo sus ventas.
-        </li>
-      </ul>
+      <p>
+        Hay tres tipos de usuario. Los números del negocio (totales, balance, saldos y ganancias) los ve solo el dueño.
+      </p>
+      <div className="grid gap-3">
+        {['vendedor', 'encargado', 'dueno'].map((rol) => (
+          <RolCard key={rol} rol={rol} />
+        ))}
+      </div>
       {dueno && (
-        <Tip>
-          Si cambiás el local o el rol de alguien, o le ponés una contraseña nueva, se le cierra la sesión y tiene que
-          volver a entrar. Para que alguien deje de entrar, editalo y apagá &quot;Puede ingresar&quot;.
-        </Tip>
+        <>
+          <p>
+            <strong>Para crearle el usuario a un vendedor:</strong>
+          </p>
+          <Pasos>
+            <li>
+              Entrá a <Ir to="/equipo">Equipo</Ir> y tocá <strong>Agregar usuario</strong>.
+            </li>
+            <li>Poné su nombre y su email (puede ser su Gmail).</li>
+            <li>
+              Elegí <strong>Vendedor</strong> (o Encargado) y el local donde trabaja.
+            </li>
+            <li>El sistema te propone una contraseña fácil de dictar; podés cambiarla.</li>
+            <li>
+              Al final, tocá <strong>Mandar por WhatsApp</strong>: le llega la dirección, su email y su contraseña.
+              Después la puede cambiar en Ajustes.
+            </li>
+          </Pasos>
+          <Tip>
+            Si cambiás el local o el rol de alguien, o le ponés una contraseña nueva, se le cierra la sesión y tiene que
+            volver a entrar. Para que alguien deje de entrar, editalo en Equipo y apagá &quot;Puede ingresar&quot;: sus
+            ventas quedan.
+          </Tip>
+        </>
       )}
     </>
   )
 }
 
 function Balance() {
-  const { usuario, encargado } = useApp()
+  const { dueno, encargado } = useApp()
+  if (!dueno) {
+    return (
+      <>
+        <p>
+          En el <Ir to="/">Inicio</Ir> ves cuántas ventas se cargaron hoy. Sirve para controlar que no te haya quedado
+          ninguna sin anotar: tocá <strong>Ver las ventas de hoy</strong> para revisarlas una por una.
+        </p>
+        <p>
+          Abajo están los botones <strong>Nueva venta</strong>
+          {encargado && (
+            <>
+              {' '}
+              y <strong>Nuevo gasto</strong>
+            </>
+          )}
+          , para cargar todo rápido. Los totales y el balance del negocio los ve el dueño.
+        </p>
+      </>
+    )
+  }
   return (
     <>
       <p>
         Arriba del <Ir to="/">Inicio</Ir> está el <strong>Balance</strong>, como en Treinta. Elegís Hoy, Semana o Mes y
         ves:
       </p>
-      {usuario.rol === 'vendedor' ? (
-        <ul className="list-disc space-y-1 pl-6">
-          <li>
-            <strong>Vendiste:</strong> el total de tus ventas.
-          </li>
-          <li>
-            <strong>Fiado:</strong> cuánto de eso quedó fiado.
-          </li>
-        </ul>
-      ) : (
-        <ul className="list-disc space-y-1 pl-6">
-          <li>
-            <strong>Ventas:</strong> todo lo vendido (pagado y fiado).
-          </li>
-          <li>
-            <strong>Gastos:</strong> lo que salió de la caja (gastos fijos, variables y pagos a proveedores; sin los
-            retiros del dueño).
-          </li>
-          <li>
-            <strong>Balance:</strong> ventas menos gastos.
-          </li>
-        </ul>
-      )}
+      <ul className="list-disc space-y-1 pl-6">
+        <li>
+          <strong>Ventas:</strong> todo lo vendido (pagado y fiado).
+        </li>
+        <li>
+          <strong>Gastos:</strong> lo que salió de la caja (gastos fijos, variables y pagos a proveedores; sin tus
+          retiros).
+        </li>
+        <li>
+          <strong>Balance:</strong> ventas menos gastos.
+        </li>
+      </ul>
       <p>
-        Debajo están los botones <strong>Nueva venta</strong>
-        {encargado && (
-          <>
-            {' '}
-            y <strong>Nuevo gasto</strong>
-          </>
-        )}
-        , para cargar todo rápido.
+        Debajo están los botones <strong>Nueva venta</strong> y <strong>Nuevo gasto</strong>. Estos números los ves solo
+        vos: los empleados ven cuántas ventas se cargaron hoy, sin montos totales.
       </p>
     </>
   )
@@ -369,6 +394,7 @@ function Clientes() {
 }
 
 function Turno() {
+  const { dueno } = useApp()
   return (
     <>
       <p>Es el arqueo del efectivo, como en Treinta. Se hace desde el Inicio, en el cuadro de la caja.</p>
@@ -376,16 +402,22 @@ function Turno() {
         <li>
           <strong>Al abrir el local:</strong> tocá Abrir caja, contá la plata del cajón y escribila.
         </li>
-        <li>Durante el día vendés y cargás gastos como siempre.</li>
+        <li>Durante el día se vende y se cargan gastos como siempre.</li>
         <li>
-          <strong>Al cerrar:</strong> tocá Cerrar caja. Vas a ver el resumen del turno (ventas por medio de pago, fiado
-          y gastos) y cuánto efectivo tendría que haber. Contá el cajón y escribilo.
+          <strong>Al cerrar:</strong> tocá Cerrar caja, contá el cajón y escribí el total.
+          {dueno &&
+            ' Vos ves además el resumen del turno (ventas por medio de pago, fiado y gastos) y cuánto efectivo tendría que haber.'}
         </li>
       </Pasos>
-      <p>
-        Si sobra o falta plata, el sistema lo anota en la caja como &quot;Diferencia de caja&quot; para que los saldos
-        coincidan con la realidad. En Caja queda el historial de aperturas y cierres.
-      </p>
+      {dueno ? (
+        <p>
+          Los empleados cuentan <strong>a ciegas</strong>: no ven cuánto debería haber, así el conteo es real. Si sobra
+          o falta plata, el sistema lo anota como &quot;Diferencia de caja&quot; y en Caja ves el historial de aperturas
+          y cierres con cada diferencia.
+        </p>
+      ) : (
+        <p>Contá con cuidado: el sistema guarda lo que escribís y el dueño ve el resumen del día.</p>
+      )}
     </>
   )
 }
@@ -480,6 +512,17 @@ function Compras() {
 
 function Caja() {
   const { dueno } = useApp()
+  if (!dueno) {
+    return (
+      <>
+        <p>
+          En <Ir to="/caja">Gastos</Ir> cargás lo que se paga desde el local: el alquiler, la luz, bolsas, limpieza.
+          Arriba aparecen los gastos fijos del mes que faltan pagar, con un botón Pagar. Abajo ves lo que se cargó hoy.
+        </p>
+        <p>Los saldos de la caja y los totales los ve el dueño.</p>
+      </>
+    )
+  }
   return (
     <>
       <p>
@@ -688,7 +731,17 @@ function Preguntas() {
       'Contar lo hacen el encargado y el dueño. Vos podés ingresar mercadería.',
       !dueno,
     ],
-    ['Me olvidé la contraseña', 'Pedile al dueño que te ponga una nueva desde Ajustes > Usuarios.', !dueno],
+    ['Me olvidé la contraseña', 'Pedile al dueño que te ponga una nueva desde Equipo.', !dueno],
+    [
+      '¿Por qué no veo el total vendido?',
+      'Los números del negocio (totales, balance, ganancias) los ve solo el dueño. Vos ves cuántas ventas se cargaron hoy y cada una, para controlar.',
+      !dueno,
+    ],
+    [
+      '¿Cómo le creo un usuario a un vendedor?',
+      'En Equipo > Agregar usuario. Elegís Vendedor y su local, y al final le mandás los datos por WhatsApp. En Equipo también ves qué le queda oculto a cada rol.',
+      dueno,
+    ],
     [
       '¿Por qué el resultado da negativo si vendí bastante?',
       'Mirá en Finanzas si las ventas ya pasaron el punto de equilibrio. Hasta ahí, el margen se va en pagar los gastos fijos del mes.',

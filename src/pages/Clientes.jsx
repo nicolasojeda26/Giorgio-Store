@@ -4,6 +4,7 @@ import { MessageCircle, Pencil, Search } from 'lucide-react'
 import { useApp, useData } from '../lib/app.jsx'
 import { day, money } from '../lib/format.js'
 import { Button, Empty, ErrorText, Field, Modal, PageHeader, cardClass, inputClass } from '../components/ui.jsx'
+import Ayuda from '../components/Ayuda.jsx'
 
 const normalize = (s) =>
   String(s ?? '')
@@ -52,6 +53,10 @@ export default function Clientes() {
           Se guardan solos cuando cargás una venta con el nombre del cliente.
         </p>
       </PageHeader>
+      <Ayuda id="clientes" guia="clientes">
+        Los clientes se guardan solos cuando cargás una venta con su nombre. Tocá uno para ver qué compró, si debe algo
+        y escribirle por WhatsApp.
+      </Ayuda>
 
       <div className="relative">
         <Search
@@ -102,7 +107,7 @@ export default function Clientes() {
                 </span>
               </span>
               <span className="shrink-0 text-right">
-                <span className="block font-semibold tabular-nums">{money(c.total)}</span>
+                {c.total !== null && <span className="block font-semibold tabular-nums">{money(c.total)}</span>}
                 {c.debe > 0 && <span className="block text-sm font-semibold text-danger">Debe {money(c.debe)}</span>}
               </span>
             </button>
@@ -117,7 +122,7 @@ export default function Clientes() {
 }
 
 function Ficha({ id, onClose, onEditar }) {
-  const { encargado } = useApp()
+  const { encargado, dueno } = useApp()
   const { data } = useData(id ? 'cliente' : null, { id })
   const c = data?.id === id ? data : null
   const validas = c?.compras.filter((v) => v.estado === 'ok') ?? []
@@ -158,13 +163,15 @@ function Ficha({ id, onClose, onEditar }) {
             )}
           </div>
           {c.notas && <p className="text-mute-ink">{c.notas}</p>}
-          <dl className="grid grid-cols-2 gap-3 text-sm">
-            <div className="rounded-md bg-paper-2 p-3">
-              <dt className="text-mute-ink">Compró</dt>
-              <dd className="text-[1.25rem] font-semibold tabular-nums">
-                {money(validas.reduce((s, v) => s + v.total, 0))}
-              </dd>
-            </div>
+          <dl className={`grid gap-3 text-sm ${dueno ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {dueno && (
+              <div className="rounded-md bg-paper-2 p-3">
+                <dt className="text-mute-ink">Compró</dt>
+                <dd className="text-[1.25rem] font-semibold tabular-nums">
+                  {money(validas.reduce((s, v) => s + v.total, 0))}
+                </dd>
+              </div>
+            )}
             <div className="rounded-md bg-paper-2 p-3">
               <dt className="text-mute-ink">Compras</dt>
               <dd className="text-[1.25rem] font-semibold tabular-nums">{validas.length}</dd>

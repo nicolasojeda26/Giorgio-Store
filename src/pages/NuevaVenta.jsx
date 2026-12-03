@@ -25,6 +25,7 @@ import {
   inputClass,
   selectClass,
 } from '../components/ui.jsx'
+import Ayuda from '../components/Ayuda.jsx'
 
 /*
  * Nueva venta, con el mismo recorrido que Treinta (la app que ya usan en el local):
@@ -218,6 +219,10 @@ export default function NuevaVenta() {
 
       {paso === 'elegir' && (
         <div className="pb-28 lg:pb-24">
+          <Ayuda id="nueva-venta" guia="vender">
+            Tocá los productos para sumarlos a la canasta (cada toque suma uno). Si no está en el stock, usá{' '}
+            <strong>Venta libre</strong>. Después tocá <strong>Continuar</strong> para elegir cómo se pagó.
+          </Ayuda>
           <div className="flex flex-wrap items-end justify-between gap-3">
             <Chips
               label="Tipo de venta"

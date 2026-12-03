@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { Pencil, Plus } from 'lucide-react'
-import { ROLES, useApp, useData } from '../lib/app.jsx'
+import { Link } from 'react-router-dom'
+import { Pencil, Plus, UserCog } from 'lucide-react'
+import { ROLES, useApp } from '../lib/app.jsx'
 import { CUENTAS, decimal } from '../lib/format.js'
 import {
   Button,
-  Chips,
   ErrorText,
   Field,
   Modal,
@@ -17,6 +17,7 @@ import {
   inputClass,
   selectClass,
 } from '../components/ui.jsx'
+import { RolCard } from './Equipo.jsx'
 
 export default function Ajustes() {
   const { dueno, usuario, logout } = useApp()
@@ -26,7 +27,23 @@ export default function Ajustes() {
       {dueno && <Negocio />}
       {dueno && <Locales />}
       {dueno && <Medios />}
-      {dueno && <Usuarios />}
+      {dueno && (
+        <Link to="/equipo" className={`${cardClass} mt-4 flex items-center gap-4 p-5 hover:border-ink/40`}>
+          <UserCog size={28} strokeWidth={1.5} className="shrink-0 text-gold-deep" aria-hidden="true" />
+          <span>
+            <span className="block font-display text-[1.5rem]">Usuarios y permisos</span>
+            <span className="text-sm text-mute-ink">
+              Crear usuarios para los vendedores y ver qué ve y qué no ve cada uno. Está en Equipo.
+            </span>
+          </span>
+        </Link>
+      )}
+      {!dueno && (
+        <section aria-label="Tu usuario" className="mt-4">
+          <p className="eyebrow mb-2 text-gold-deep">Tu usuario</p>
+          <RolCard rol={usuario.rol} />
+        </section>
+      )}
       <Contrasena />
       <section className={`${cardClass} mt-4 p-5`}>
         <h2 className="font-display text-[1.5rem]">Sesión</h2>
@@ -330,171 +347,6 @@ function LocalForm({ local, onClose }) {
               label="Abierto (si lo cerrás, no se puede vender ni mandar mercadería ahí; el historial queda)"
             />
           )}
-          <ErrorText>{error}</ErrorText>
-          <Button type="submit" busy={busy} className="w-full">
-            Guardar
-          </Button>
-        </form>
-      )}
-    </Modal>
-  )
-}
-
-function Usuarios() {
-  const { usuario } = useApp()
-  const { data } = useData('usuarios')
-  const [editar, setEditar] = useState(null)
-  return (
-    <section className={`${cardClass} mt-4 p-5`} aria-labelledby="usuarios">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 id="usuarios" className="font-display text-[1.5rem]">
-            Usuarios
-          </h2>
-          <p className="text-sm text-mute-ink">
-            Encargado: maneja su local (stock, traspasos, caja y ventas del local). Vendedor: registra ventas e ingresa
-            mercadería en su local. Ninguno de los dos ve costos ni finanzas.
-          </p>
-        </div>
-        <Button
-          variant="secondary"
-          onClick={() =>
-            setEditar({ nombre: '', email: '', rol: 'vendedor', sucursal_id: '', activo: true, password: '' })
-          }
-          className="min-h-11 px-4"
-        >
-          <Plus size={16} strokeWidth={2} aria-hidden="true" />
-          Agregar
-        </Button>
-      </div>
-      <ul className="mt-3 divide-y divide-line">
-        {(data ?? []).map((u) => (
-          <li key={u.id} className={`flex items-center gap-3 py-2.5 ${u.activo ? '' : 'apagado-fila'}`}>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-semibold">
-                {u.nombre}
-                {u.id === usuario.id && ' (vos)'}
-              </span>
-              <span className="text-sm text-mute-ink">
-                {u.email} · {ROLES[u.rol]}
-                {u.sucursal && ` en ${u.sucursal}`}
-                {!u.activo && ' · desactivado'}
-              </span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setEditar({ ...u, password: '' })}
-              aria-label={`Editar ${u.nombre}`}
-              className="grid size-11 place-items-center rounded-full hover:bg-ink/5"
-            >
-              <Pencil size={16} strokeWidth={1.8} />
-            </button>
-          </li>
-        ))}
-      </ul>
-      <UsuarioForm user={editar} onClose={() => setEditar(null)} />
-    </section>
-  )
-}
-
-function UsuarioForm({ user, onClose }) {
-  const { run, usuario, activas } = useApp()
-  const [values, setValues] = useState(null)
-  const [error, setError] = useState(null)
-  const [busy, setBusy] = useState(false)
-  const v = values ?? user
-  const set = (f) => (value) => setValues({ ...v, [f]: value })
-  const yo = v?.id === usuario.id
-  const close = () => {
-    setValues(null)
-    setError(null)
-    onClose()
-  }
-  return (
-    <Modal open={Boolean(user)} title={user?.id ? 'Editar usuario' : 'Nuevo usuario'} onClose={close}>
-      {v && (
-        <form
-          noValidate
-          className="space-y-5"
-          onSubmit={async (e) => {
-            e.preventDefault()
-            if (v.rol !== 'dueno' && !v.sucursal_id) return setError('Elegí el local donde trabaja.')
-            if (!v.id && String(v.password).length < 8)
-              return setError('La contraseña inicial tiene que tener al menos 8 caracteres.')
-            setBusy(true)
-            const { ok } = await run(
-              'guardarUsuario',
-              { usuario: { ...v, password: v.password || undefined } },
-              'Usuario guardado',
-            )
-            setBusy(false)
-            if (ok) close()
-          }}
-        >
-          <Field id="u-nombre" label="Nombre">
-            <input
-              id="u-nombre"
-              maxLength={60}
-              value={v.nombre}
-              onChange={(e) => set('nombre')(e.target.value)}
-              className={inputClass}
-            />
-          </Field>
-          <Field id="u-email" label="Email" hint="Con este email ingresa al sistema.">
-            <input
-              id="u-email"
-              type="email"
-              autoCapitalize="none"
-              value={v.email}
-              onChange={(e) => set('email')(e.target.value)}
-              className={inputClass}
-            />
-          </Field>
-          {!yo && (
-            <Chips
-              label="Rol"
-              value={v.rol}
-              onChange={set('rol')}
-              options={[
-                { value: 'vendedor', label: 'Vendedor' },
-                { value: 'encargado', label: 'Encargado' },
-                { value: 'dueno', label: 'Dueño (ve todo)' },
-              ]}
-            />
-          )}
-          {v.rol !== 'dueno' && (
-            <Field id="u-local" label="Trabaja en">
-              <select
-                id="u-local"
-                value={v.sucursal_id ?? ''}
-                onChange={(e) => set('sucursal_id')(e.target.value)}
-                className={selectClass}
-              >
-                <option value="">Elegí el local</option>
-                {activas.map((l) => (
-                  <option key={l.id} value={l.id}>
-                    {l.nombre}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          )}
-          <Field
-            id="u-pass"
-            label={v.id ? 'Contraseña nueva' : 'Contraseña inicial'}
-            optional={Boolean(v.id)}
-            hint={v.id ? 'Solo si se la olvidó: cierra sus sesiones abiertas.' : 'Pasásela y que la cambie en Ajustes.'}
-          >
-            <input
-              id="u-pass"
-              type="text"
-              autoComplete="new-password"
-              value={v.password}
-              onChange={(e) => set('password')(e.target.value)}
-              className={inputClass}
-            />
-          </Field>
-          {v.id && !yo && <Switch checked={v.activo} onChange={set('activo')} label="Puede ingresar" />}
           <ErrorText>{error}</ErrorText>
           <Button type="submit" busy={busy} className="w-full">
             Guardar

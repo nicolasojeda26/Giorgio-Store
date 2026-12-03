@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   BookOpen,
   HandCoins,
+  UserCog,
   Users,
   Calculator,
   ChartColumn,
@@ -30,9 +31,11 @@ const NAV = [
   { to: '/clientes', label: 'Clientes', icon: Users },
   { to: '/traspasos', label: 'Traspasos', icon: ArrowLeftRight, rol: 'encargado' },
   { to: '/compras', label: 'Compras', icon: Truck, rol: 'dueno' },
-  { to: '/caja', label: 'Caja', icon: Wallet, rol: 'encargado' },
+  // El encargado la ve como "Gastos": carga gastos de su local, sin saldos.
+  { to: '/caja', label: 'Caja', labelEncargado: 'Gastos', icon: Wallet, rol: 'encargado' },
   { to: '/finanzas', label: 'Finanzas', icon: ChartColumn, rol: 'dueno' },
   { to: '/calculadoras', label: 'Calculadoras', icon: Calculator, rol: 'dueno' },
+  { to: '/equipo', label: 'Equipo', icon: UserCog, rol: 'dueno' },
   { to: '/guia', label: 'Guía', icon: BookOpen },
   { to: '/ajustes', label: 'Ajustes', icon: Settings },
 ]
@@ -43,7 +46,9 @@ export default function Layout() {
   const { usuario, dueno, encargado, inicio, toast, logout } = useApp()
   const { pathname } = useLocation()
   const [menu, setMenu] = useState(false)
-  const items = NAV.filter((item) => !item.rol || (item.rol === 'dueno' ? dueno : encargado))
+  const items = NAV.filter((item) => !item.rol || (item.rol === 'dueno' ? dueno : encargado)).map((item) =>
+    !dueno && item.labelEncargado ? { ...item, label: item.labelEncargado } : item,
+  )
   const bajos = inicio?.stockBajo.length ?? 0
 
   useEffect(() => setMenu(false), [pathname])

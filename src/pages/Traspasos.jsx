@@ -15,6 +15,7 @@ import {
   inputClass,
   selectClass,
 } from '../components/ui.jsx'
+import Ayuda from '../components/Ayuda.jsx'
 
 /**
  * Traspasos de mercadería entre locales. El encargado manda desde su local; el dueño, de cualquiera a cualquiera.
@@ -52,6 +53,10 @@ export default function Traspasos() {
           Mercadería que se manda de un local al otro. Sale del stock de uno y entra en el del otro.
         </p>
       </PageHeader>
+      <Ayuda id="traspasos" guia="traspasos">
+        Para mandar mercadería al otro local: <strong>Nuevo traspaso</strong>, elegí los productos y la cantidad. Sale
+        de un local y entra en el otro en el momento.
+      </Ayuda>
 
       {error && <p className="text-danger">{error}</p>}
       {data && lista.length === 0 && (

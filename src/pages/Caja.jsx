@@ -19,6 +19,7 @@ import {
   inputClass,
   selectClass,
 } from '../components/ui.jsx'
+import Ayuda from '../components/Ayuda.jsx'
 
 const MANUALES = {
   ingreso: ['aporte', 'otro_ingreso'],
@@ -51,7 +52,7 @@ export default function Caja() {
   return (
     <>
       <PageHeader
-        title="Caja"
+        title={dueno ? 'Caja' : 'Gastos'}
         subtitle={todos ? 'Todos los locales' : nombreLocal(sucursal)}
         action={
           <Button variant="gold" onClick={() => setNuevo({ tipo: 'egreso' })}>
@@ -62,24 +63,36 @@ export default function Caja() {
         }
       >
         <p className="mt-2 max-w-prose text-mute-ink">
-          La plata que entra y sale, por cuenta. Las ventas y los pagos a proveedores se anotan solos.
+          {dueno
+            ? 'La plata que entra y sale, por cuenta. Las ventas y los pagos a proveedores se anotan solos.'
+            : 'Cargá acá lo que se paga desde el local: gastos fijos, compras chicas, otros gastos. Abajo ves lo que se cargó hoy.'}
         </p>
       </PageHeader>
+      <Ayuda id="caja" guia="caja">
+        {dueno
+          ? 'Arriba ves la plata de cada cuenta. Las ventas, cobros y pagos a proveedores se anotan solos; a mano cargás gastos, aportes y retiros. Abajo está el historial de aperturas y cierres de caja.'
+          : 'Cargá acá cada gasto que se paga desde el local (alquiler, luz, bolsas, limpieza). Arriba aparecen los gastos fijos del mes que faltan pagar.'}
+      </Ayuda>
 
-      <section aria-label="Saldos" className="grid gap-3 sm:grid-cols-3">
-        {Object.entries(CUENTAS).map(([key, label]) => (
-          <Stat
-            key={key}
-            label={`Saldo en ${label}`}
-            value={data ? money(data.saldos[key]) : '…'}
-            tone={data?.saldos[key] < 0 ? 'danger' : 'default'}
-          />
-        ))}
-      </section>
-      <p className="mt-2 text-sm text-mute-ink">
-        Los saldos salen de todo lo cargado en el sistema. Si no coinciden con la realidad, cargá un aporte u otro
-        movimiento para igualarlos.
-      </p>
+      {/* Los saldos y los totales son del dueño. */}
+      {dueno && (
+        <>
+          <section aria-label="Saldos" className="grid gap-3 sm:grid-cols-3">
+            {Object.entries(CUENTAS).map(([key, label]) => (
+              <Stat
+                key={key}
+                label={`Saldo en ${label}`}
+                value={data ? money(data.saldos[key]) : '…'}
+                tone={data?.saldos[key] < 0 ? 'danger' : 'default'}
+              />
+            ))}
+          </section>
+          <p className="mt-2 text-sm text-mute-ink">
+            Los saldos salen de todo lo cargado en el sistema. Si no coinciden con la realidad, cargá un aporte u otro
+            movimiento para igualarlos.
+          </p>
+        </>
+      )}
 
       {pendientes.length > 0 && esActual(per) && (
         <section className={`${cardClass} mt-4 p-5`} aria-labelledby="pendientes">
@@ -120,13 +133,17 @@ export default function Caja() {
         </section>
       )}
 
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-        <PeriodPicker value={per} onChange={setPer} />
-        <p className="text-sm text-mute-ink">
-          Entró <strong className="text-ok">{money(entradas)}</strong> · salió{' '}
-          <strong className="text-danger">{money(salidas)}</strong>
-        </p>
-      </div>
+      {dueno ? (
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+          <PeriodPicker value={per} onChange={setPer} />
+          <p className="text-sm text-mute-ink">
+            Entró <strong className="text-ok">{money(entradas)}</strong> · salió{' '}
+            <strong className="text-danger">{money(salidas)}</strong>
+          </p>
+        </div>
+      ) : (
+        <h2 className="mt-6 font-display text-[1.5rem]">Cargado hoy</h2>
+      )}
       <div className="mt-3">
         <Chips
           label="Cuenta"
@@ -193,7 +210,7 @@ export default function Caja() {
         })}
       </ul>
 
-      {data && <Turnos />}
+      {data && dueno && <Turnos />}
       <Movimiento
         inicial={nuevo}
         gastos={gastos.data ?? []}

@@ -269,7 +269,20 @@ export const ACTIONS = {
         sucursales,
         ajustes: dueno ? ajustes[0] : { negocio: ajustes[0].negocio },
         stockBajo: bajo,
-        hoy: hoy[0],
+        // Los empleados ven cuántas ventas se cargaron hoy, no el total en pesos (los números son del dueño).
+        hoy: dueno ? hoy[0] : { ventas: hoy[0].ventas, total: null },
+        // Primeros pasos del dueño: qué falta configurar.
+        configuracion: dueno
+          ? (
+              await sql.query(
+                `select (select count(*)::int from productos) as productos,
+                        (select count(*)::int from usuarios where rol <> 'dueno') as empleados,
+                        (select count(*)::int from gastos_fijos where activo and monto > 0) as gastos,
+                        (select count(*)::int from sucursales where activo and nombre ~* '^sucursal [0-9]+$') as sin_nombre,
+                        (select count(*)::int from ventas) as ventas`,
+              )
+            )[0]
+          : null,
       }
     },
   },
@@ -471,8 +484,9 @@ export const ACTIONS = {
   ventas: {
     rol: 'todos',
     async run(body, { sql, usuario }) {
-      const { desde, hasta } = periodo(body)
       const dueno = esDueno(usuario)
+      // Los empleados solo ven las ventas de hoy (para controlar que las cargaron); el historial es del dueño.
+      const { desde, hasta } = dueno ? periodo(body) : { desde: hoy(), hasta: sumarDias(hoy(), 1) }
       // El vendedor ve las suyas; el encargado, las de su local; el dueño, todas o las del local elegido.
       let [filtro, params] = filtroLocal(alcance(body, usuario), 'v.sucursal_id', [desde, hasta])
       if (usuario.rol === 'vendedor') {
@@ -539,7 +553,7 @@ export const ACTIONS = {
    * Gastos = egresos de caja (gastos fijos, variables, pagos a proveedores y otros), sin los retiros del dueño.
    */
   balance: {
-    rol: 'todos',
+    rol: 'dueno',
     async run(body, { sql, usuario }) {
       const p = periodo(body)
       const sucursal = alcance(body, usuario)
@@ -580,8 +594,10 @@ export const ACTIONS = {
     rol: 'encargado',
     async run({ id }, { sql, usuario }) {
       if (!esDueno(usuario)) {
-        const [v] = await sql.query('select sucursal_id from ventas where id = $1', [uuid(id)])
+        const [v] = await sql.query('select sucursal_id, fecha::text as fecha from ventas where id = $1', [uuid(id)])
         if (v?.sucursal_id !== usuario.sucursal_id) fail('sin_permiso', 'Esa venta es de otro local.', 403)
+        // El encargado corrige las ventas de hoy; las de días anteriores las anula el dueño.
+        if (v.fecha !== hoy()) fail('sin_permiso', 'Las ventas de días anteriores las anula el dueño.', 403)
       }
       const [{ anular_venta: ok }] = await sql.query('select anular_venta($1, $2)', [uuid(id), usuario.id])
       return ok ? { ok } : fail('no_existe', 'Esa venta ya estaba anulada.')
@@ -700,8 +716,11 @@ export const ACTIONS = {
     rol: 'encargado',
     async run(body, { sql, usuario }) {
       const sucursal = alcance(body, usuario)
-      const { desde, hasta } = periodo(body)
-      const [filtro, params] = filtroLocal(sucursal, 'c.sucursal_id', [desde, hasta])
+      const dueno = esDueno(usuario)
+      // El encargado carga y ve los gastos de su local de hoy; los saldos y las ventas en la caja son del dueño.
+      const { desde, hasta } = dueno ? periodo(body) : { desde: hoy(), hasta: sumarDias(hoy(), 1) }
+      let [filtro, params] = filtroLocal(sucursal, 'c.sucursal_id', [desde, hasta])
+      if (!dueno) filtro += ' and c.venta_id is null and c.compra_id is null and c.cobro_id is null'
       const [filtroSaldo, paramsSaldo] = filtroLocal(sucursal, 'sucursal_id', [])
       const [movimientos, saldos] = await Promise.all([
         sql.query(
@@ -725,7 +744,9 @@ export const ACTIONS = {
       ])
       return {
         movimientos,
-        saldos: Object.fromEntries(CUENTAS.map((c) => [c, saldos.find((s) => s.cuenta === c)?.saldo ?? 0])),
+        saldos: dueno
+          ? Object.fromEntries(CUENTAS.map((c) => [c, saldos.find((s) => s.cuenta === c)?.saldo ?? 0]))
+          : null,
       }
     },
   },
@@ -988,7 +1009,8 @@ export const ACTIONS = {
       const [filtro, params] = filtroLocal(alcance(body, usuario), 'v.sucursal_id', [])
       return sql.query(
         `select c.id, c.nombre, c.telefono, c.notas,
-                count(v.id)::int as compras, coalesce(sum(v.total), 0)::int as total, max(v.fecha) as ultima,
+                count(v.id)::int as compras, ${esDueno(usuario) ? 'coalesce(sum(v.total), 0)::int' : 'null::int'} as total,
+                max(v.fecha) as ultima,
                 coalesce(sum(v.total - coalesce((select sum(monto) from cobros k where k.venta_id = v.id), 0))
                          filter (where v.estado_pago = 'fiada'), 0)::int as debe
            from clientes c
@@ -1090,6 +1112,14 @@ export const ACTIONS = {
           [sucursal],
         ),
       ])
+      // Arqueo a ciegas: los empleados cuentan sin ver cuánto debería haber ni los totales del turno.
+      if (!esDueno(usuario)) {
+        return {
+          turno: turno ? { id: turno.id, abierto_at: turno.abierto_at, abrio: turno.abrio } : null,
+          ultimo: ultimo ? { cerrado_at: ultimo.cerrado_at, cerro: ultimo.cerro } : null,
+          esperado: null,
+        }
+      }
       const esperado = await saldoEfectivo(sql, sucursal)
       return { turno: turno ? await resumenTurno(sql, turno) : null, ultimo: ultimo ?? null, esperado }
     },
@@ -1124,11 +1154,12 @@ export const ACTIONS = {
       )
       if (!turno) fail('caja_cerrada', 'La caja de este local no está abierta.')
       await ajustarDiferencia(sql, sucursal, usuario, contado - esperado, 'al cerrar la caja')
+      if (!esDueno(usuario)) return { ok: true }
       return { ...(await resumenTurno(sql, turno)), diferencia: contado - esperado }
     },
   },
   turnos: {
-    rol: 'encargado',
+    rol: 'dueno',
     async run(body, { sql, usuario }) {
       const [filtro, params] = filtroLocal(alcance(body, usuario), 't.sucursal_id', [])
       return sql.query(

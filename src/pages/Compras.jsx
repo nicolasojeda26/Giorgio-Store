@@ -19,6 +19,7 @@ import {
   inputClass,
   selectClass,
 } from '../components/ui.jsx'
+import Ayuda from '../components/Ayuda.jsx'
 
 export default function Compras() {
   const { sucursal, nombreLocal } = useApp()
@@ -43,6 +44,10 @@ export default function Compras() {
           </Link>
         }
       />
+      <Ayuda id="compras" guia="compras">
+        Cargá cada factura de proveedor en <strong>Nueva compra</strong>: suma el stock, actualiza el costo y, si no
+        pagaste todo, queda la deuda con su vencimiento en la pestaña Deudas.
+      </Ayuda>
       <div className="mb-4 grid gap-3 sm:grid-cols-2">
         <Stat
           label="Le debés a proveedores"

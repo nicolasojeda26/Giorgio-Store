@@ -5,6 +5,7 @@ import { useApp, useData } from '../lib/app.jsx'
 import { day, delPeriodo, money, periodoHoy } from '../lib/format.js'
 import PeriodPicker from '../components/PeriodPicker.jsx'
 import { Button, Confirm, Empty, PageHeader, Stat, cardClass } from '../components/ui.jsx'
+import Ayuda from '../components/Ayuda.jsx'
 
 export default function Ventas() {
   const { usuario, dueno, encargado, sucursal, nombreLocal, run, notify } = useApp()
@@ -37,7 +38,13 @@ export default function Ventas() {
       <PageHeader
         title="Ventas"
         subtitle={
-          usuario.rol === 'vendedor' ? 'Las que cargaste vos' : todos ? 'Todos los locales' : nombreLocal(sucursal)
+          usuario.rol === 'vendedor'
+            ? 'Las que cargaste hoy'
+            : !dueno
+              ? `Hoy en ${nombreLocal(sucursal)}`
+              : todos
+                ? 'Todos los locales'
+                : nombreLocal(sucursal)
         }
         action={
           <Link to="/ventas/nueva" className="btn btn-gold hidden sm:inline-flex">
@@ -47,20 +54,34 @@ export default function Ventas() {
         }
       >
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <PeriodPicker value={per} onChange={setPer} />
+          {/* El historial y los totales son del dueño; los empleados ven las ventas de hoy para controlar. */}
+          {dueno && <PeriodPicker value={per} onChange={setPer} />}
           <Link to="/ventas/nueva" className="btn btn-gold w-full sm:hidden">
             <Plus size={18} strokeWidth={2} aria-hidden="true" />
             Registrar venta
           </Link>
         </div>
       </PageHeader>
+      <Ayuda id="ventas" guia="vender">
+        {dueno
+          ? 'Elegí Día, Semana o Mes para ver lo vendido. Una venta fiada lleva a Fiados para cobrarla. Para corregir una venta, anulala y cargala de nuevo.'
+          : 'Acá están las ventas que se cargaron hoy. Revisá que estén todas: si falta alguna, cargala; si una quedó mal, la anula el encargado o el dueño y se vuelve a cargar.'}
+      </Ayuda>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <Stat
-          label={`${usuario.rol === 'vendedor' ? 'Vendiste' : 'Vendido'} ${per.periodo === 'dia' ? 'en el día' : delPeriodo(per.periodo).replace('del ', 'en el ').replace('de la ', 'en la ')}`}
-          value={money(total)}
-          hint={validas.length === 1 ? '1 venta' : `${validas.length} ventas`}
-        />
+        {dueno ? (
+          <Stat
+            label={`Vendido ${per.periodo === 'dia' ? 'en el día' : delPeriodo(per.periodo).replace('del ', 'en el ').replace('de la ', 'en la ')}`}
+            value={money(total)}
+            hint={validas.length === 1 ? '1 venta' : `${validas.length} ventas`}
+          />
+        ) : (
+          <Stat
+            label={usuario.rol === 'vendedor' ? 'Cargaste hoy' : 'Cargadas hoy'}
+            value={validas.length === 1 ? '1 venta' : `${validas.length} ventas`}
+            hint="Revisá que estén todas las que hiciste"
+          />
+        )}
         {dueno && (
           <Stat
             label="Ganancia bruta de esas ventas"
