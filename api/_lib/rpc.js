@@ -14,6 +14,7 @@ import {
   verifyPassword,
 } from './auth.js'
 import { ACTIONS, ActionError, dbErrorMessage } from './acciones.js'
+import { CLAVES, PERMISOS_POR_ROL, cambiosSobreRol, permisosEfectivos } from '../../shared/permisos.js'
 
 const LIMITS = { email: 10, ip: 40, minutes: 15 }
 const fail = (code, message, status = 400) => errorJson(code, message, status)
@@ -39,12 +40,13 @@ async function currentUser(request, sql) {
   const token = readCookie(request)
   if (!token) return null
   const [user] = await sql.query(
-    `select u.id, u.nombre, u.email, u.rol, u.sucursal_id, u.password_hash, su.activo as sucursal_activa
+    `select u.id, u.nombre, u.email, u.rol, u.sucursal_id, u.password_hash, u.permisos, su.activo as sucursal_activa
        from sesiones s join usuarios u on u.id = s.usuario_id left join sucursales su on su.id = u.sucursal_id
       where s.token_hash = $1 and s.expires_at > now() and u.activo`,
     [hashToken(token)],
   )
-  return user ? { ...user, tokenHash: hashToken(token) } : null
+  // puede: los permisos efectivos (los del rol con los cambios que hizo el dueño).
+  return user ? { ...user, puede: permisosEfectivos(user.rol, user.permisos), tokenHash: hashToken(token) } : null
 }
 
 async function openSession(request, sql, user) {
@@ -107,11 +109,13 @@ export async function handleRpc(request, { config, sql }) {
 
     const action = ACTIONS[body.action]
     if (!action) return fail('accion', 'Acción desconocida.')
-    if (action.rol === 'dueno' && usuario.rol !== 'dueno') {
-      return fail('sin_permiso', 'Solo el dueño puede hacer esto.', 403)
-    }
-    if (action.rol === 'encargado' && usuario.rol === 'vendedor') {
-      return fail('sin_permiso', 'Esto lo hace el encargado del local o el dueño.', 403)
+    // Cada acción es para todos, solo para el dueño, o pide un permiso (alcanza con uno de la lista).
+    if (usuario.rol !== 'dueno') {
+      if (action.rol === 'dueno') return fail('sin_permiso', 'Solo el dueño puede hacer esto.', 403)
+      const pide = [action.permiso].flat().filter(Boolean)
+      if (pide.length && !pide.some((p) => usuario.puede[p])) {
+        return fail('sin_permiso', 'Tu usuario no tiene permiso para esto. Pedíselo al dueño.', 403)
+      }
     }
     return json(await action.run(body, { sql, usuario }))
   } catch (error) {
@@ -215,12 +219,18 @@ async function cambiarContrasena({ actual, nueva }, usuario, sql) {
 
 const listarUsuarios = async (sql) =>
   json(
-    await sql.query(
-      `select u.id, u.nombre, u.email, u.rol, u.sucursal_id, s.nombre as sucursal, u.activo, u.created_at,
+    (
+      await sql.query(
+        `select u.id, u.nombre, u.email, u.rol, u.sucursal_id, s.nombre as sucursal, u.activo, u.created_at, u.permisos,
               (select max(created_at) from sesiones where usuario_id = u.id) as ultimo_ingreso
          from usuarios u left join sucursales s on s.id = u.sucursal_id
         order by array_position(array['dueno', 'encargado', 'vendedor'], u.rol), s.orden, lower(u.nombre)`,
-    ),
+      )
+    ).map((u) => ({
+      ...u,
+      personalizado: Object.keys(u.permisos ?? {}).length > 0,
+      puede: permisosEfectivos(u.rol, u.permisos),
+    })),
   )
 
 /**
@@ -235,6 +245,14 @@ async function guardarUsuario({ usuario: u }, yo, sql) {
   const rol = ROLES.includes(u?.rol) ? u.rol : 'vendedor'
   // Encargados y vendedores trabajan en un local; el dueño, en todos.
   const sucursal = rol === 'dueno' ? null : UUID.test(String(u?.sucursal_id ?? '')) ? u.sucursal_id : null
+  // Permisos: llegan los efectivos (todos los interruptores); se guardan solo los que cambian respecto del rol.
+  const permisos =
+    rol === 'dueno' || !u?.puede || typeof u.puede !== 'object'
+      ? {}
+      : cambiosSobreRol(
+          rol,
+          Object.fromEntries(CLAVES.map((k) => [k, Boolean(u.puede[k] ?? PERMISOS_POR_ROL[rol][k])])),
+        )
   if (!nombre) return fail('nombre', 'Escribí el nombre.')
   if (rol !== 'dueno') {
     const [ok] = sucursal ? await sql.query('select id from sucursales where id = $1 and activo', [sucursal]) : []
@@ -253,8 +271,17 @@ async function guardarUsuario({ usuario: u }, yo, sql) {
     const [antes] = await sql.query('select rol, sucursal_id from usuarios where id = $1', [u.id])
     const [row] = await sql.query(
       `update usuarios set nombre = $2, email = $3, rol = $4, activo = $5,
-              password_hash = coalesce($6, password_hash), sucursal_id = $7 where id = $1 returning id`,
-      [u.id, nombre, email, rol, u.activo !== false, u.password ? await hashPassword(u.password) : null, sucursal],
+              password_hash = coalesce($6, password_hash), sucursal_id = $7, permisos = $8 where id = $1 returning id`,
+      [
+        u.id,
+        nombre,
+        email,
+        rol,
+        u.activo !== false,
+        u.password ? await hashPassword(u.password) : null,
+        sucursal,
+        JSON.stringify(permisos),
+      ],
     )
     if (!row) return fail('no_existe', 'Ese usuario ya no existe.', 404)
     // Si se le cambió la contraseña, el rol o el local, o se lo desactivó, se cierran sus sesiones.
@@ -265,8 +292,8 @@ async function guardarUsuario({ usuario: u }, yo, sql) {
   }
   if (!u?.password) return fail('contrasena', 'Escribí una contraseña inicial para el usuario.')
   const [row] = await sql.query(
-    'insert into usuarios (nombre, email, password_hash, rol, sucursal_id) values ($1, $2, $3, $4, $5) returning id',
-    [nombre, email, await hashPassword(u.password), rol, sucursal],
+    'insert into usuarios (nombre, email, password_hash, rol, sucursal_id, permisos) values ($1, $2, $3, $4, $5, $6) returning id',
+    [nombre, email, await hashPassword(u.password), rol, sucursal, JSON.stringify(permisos)],
   )
   return json(row)
 }

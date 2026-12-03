@@ -113,6 +113,8 @@ export const dbErrorMessage = (error) => {
 }
 
 const esDueno = (usuario) => usuario.rol === 'dueno'
+/** ¿Tiene este permiso? El dueño, siempre; el resto, según lo que le dejó el dueño (ver shared/permisos.js). */
+const puede = (usuario, permiso) => esDueno(usuario) || Boolean(usuario.puede?.[permiso])
 /** Local sobre el que se lee: el dueño elige (vacío = todos); los demás, siempre el suyo. */
 const alcance = (body, usuario) => (esDueno(usuario) ? optUuid(body?.sucursalId) : usuario.sucursal_id)
 /** Local en el que se opera (vender, ingresar, contar): tiene que ser uno concreto. */
@@ -224,10 +226,13 @@ export const ACTIONS = {
       const dueno = esDueno(usuario)
       const sucursal = alcance(body, usuario)
       const [stockCol, stockParams] = stockEn(sucursal, [])
-      const [hoyLocal, hoyParams] = filtroLocal(sucursal, 'sucursal_id', usuario.rol === 'vendedor' ? [usuario.id] : [])
+      const soloPropias = !puede(usuario, 'ventas_local')
+      // Comisiones de los medios e IVA: para quien ve costos o usa las calculadoras.
+      const costos = puede(usuario, 'ver_costos') || puede(usuario, 'finanzas')
+      const [hoyLocal, hoyParams] = filtroLocal(sucursal, 'sucursal_id', soloPropias ? [usuario.id] : [])
       const [medios, ajustes, sucursales, bajo, hoy] = await Promise.all([
         sql.query(
-          `select id, nombre, cuenta, ${dueno ? 'comision_pct, retencion_pct, aplica_iva,' : ''} activo
+          `select id, nombre, cuenta, ${costos ? 'comision_pct, retencion_pct, aplica_iva,' : ''} activo
              from medios_pago order by orden, nombre`,
         ),
         sql.query('select negocio, sueldo_dueno, iva_comision, redondeo from ajustes where id = 1'),
@@ -251,7 +256,7 @@ export const ACTIONS = {
         sql.query(
           `select count(*)::int as ventas, coalesce(sum(total), 0)::int as total from ventas
             where estado = 'ok' and fecha = (now() at time zone 'America/Argentina/Buenos_Aires')::date
-            ${usuario.rol === 'vendedor' ? 'and usuario_id = $1' : ''}${hoyLocal}`,
+            ${soloPropias ? 'and usuario_id = $1' : ''}${hoyLocal}`,
           hoyParams,
         ),
       ])
@@ -264,13 +269,19 @@ export const ACTIONS = {
           rol: usuario.rol,
           sucursal_id: usuario.sucursal_id,
           sucursal: miLocal?.nombre ?? null,
+          puede: usuario.puede ?? null,
         },
         medios,
         sucursales,
-        ajustes: dueno ? ajustes[0] : { negocio: ajustes[0].negocio },
+        ajustes: dueno
+          ? ajustes[0]
+          : {
+              negocio: ajustes[0].negocio,
+              ...(costos ? { iva_comision: ajustes[0].iva_comision, redondeo: ajustes[0].redondeo, sueldo_dueno: 0 } : {}),
+            },
         stockBajo: bajo,
         // Los empleados ven cuántas ventas se cargaron hoy, no el total en pesos (los números son del dueño).
-        hoy: dueno ? hoy[0] : { ventas: hoy[0].ventas, total: null },
+        hoy: puede(usuario, 'ver_totales') ? hoy[0] : { ventas: hoy[0].ventas, total: null },
         // Primeros pasos del dueño: qué falta configurar.
         configuracion: dueno
           ? (
@@ -293,10 +304,10 @@ export const ACTIONS = {
     async run(body, { sql, usuario }) {
       // Solo el dueño ve costos. Todos ven el stock de los dos locales ("¿hay en el otro local?").
       const [stockCol, params] = stockEn(alcance(body, usuario), [])
-      const columnas = `${PRODUCTO}, ${stockCol} as stock, ${STOCKS}${esDueno(usuario) ? ', p.costo' : ''}`
+      const columnas = `${PRODUCTO}, ${stockCol} as stock, ${STOCKS}${puede(usuario, 'ver_costos') ? ', p.costo' : ''}`
       const [productos, proveedores] = await Promise.all([
         sql.query(`select ${columnas} from productos p order by p.activo desc, lower(p.nombre)`, params),
-        esDueno(usuario)
+        puede(usuario, 'compras') || puede(usuario, 'productos')
           ? sql.query('select id, nombre, telefono, notas, activo from proveedores order by lower(nombre)')
           : [],
       ])
@@ -304,7 +315,8 @@ export const ACTIONS = {
     },
   },
   guardarProducto: {
-    rol: 'dueno',
+    rol: 'todos',
+    permiso: 'productos',
     async run({ producto: p }, { sql, usuario }) {
       const row = {
         codigo: text(p?.codigo, 40) || null,
@@ -351,8 +363,11 @@ export const ACTIONS = {
     async run(body, { sql, usuario }) {
       const { productoId, tipo, cantidad, motivo } = body
       if (!['ingreso', 'ajuste'].includes(tipo)) fail('invalido', 'Movimiento desconocido.')
-      if (tipo === 'ajuste' && usuario.rol === 'vendedor') {
-        fail('sin_permiso', 'Solo el encargado o el dueño corrigen el stock.', 403)
+      if (tipo === 'ajuste' && !puede(usuario, 'contar_stock')) {
+        fail('sin_permiso', 'Tu usuario no puede corregir el stock. Pedíselo al dueño.', 403)
+      }
+      if (tipo === 'ingreso' && !puede(usuario, 'ingresar_stock')) {
+        fail('sin_permiso', 'Tu usuario no puede ingresar mercadería. Pedíselo al dueño.', 403)
       }
       const n =
         tipo === 'ingreso'
@@ -370,13 +385,14 @@ export const ACTIONS = {
     },
   },
   movimientos: {
-    rol: 'encargado',
+    rol: 'todos',
+    permiso: 'contar_stock',
     async run(body, { sql, usuario }) {
       const [filtro, params] = filtroLocal(alcance(body, usuario), 'm.sucursal_id', [
         uuid(body.productoId, 'el producto'),
       ])
       return sql.query(
-        `select m.id, m.tipo, m.cantidad, m.stock_final, ${esDueno(usuario) ? 'm.costo_unit,' : ''} m.motivo, m.created_at,
+        `select m.id, m.tipo, m.cantidad, m.stock_final, ${puede(usuario, 'ver_costos') ? 'm.costo_unit,' : ''} m.motivo, m.created_at,
                 u.nombre as usuario, s.nombre as sucursal
            from movimientos_stock m left join usuarios u on u.id = m.usuario_id join sucursales s on s.id = m.sucursal_id
           where m.producto_id = $1${filtro} order by m.created_at desc, m.id desc limit 200`,
@@ -387,7 +403,8 @@ export const ACTIONS = {
 
   // ---------- Traspasos entre locales ----------
   traspasos: {
-    rol: 'encargado',
+    rol: 'todos',
+    permiso: 'traspasos',
     async run(body, { sql, usuario }) {
       const sucursal = alcance(body, usuario)
       return sql.query(
@@ -404,7 +421,8 @@ export const ACTIONS = {
     },
   },
   registrarTraspaso: {
-    rol: 'encargado',
+    rol: 'todos',
+    permiso: 'traspasos',
     async run({ traspaso: t }, { sql, usuario }) {
       const items = Array.isArray(t?.items) ? t.items : []
       if (!items.length || items.length > 200) fail('traspaso_vacio', 'Agregá al menos un producto.')
@@ -472,7 +490,7 @@ export const ACTIONS = {
                 nombre: text(i.nombre, 120),
                 cantidad: int(i.cantidad ?? 1, { min: 1, max: 10000, what: 'la cantidad' }),
                 precio_unit: int(i.precio, { what: 'el monto' }),
-                costo_unit: esDueno(usuario) ? int(i.costo ?? 0, { what: 'el costo' }) : 0,
+                costo_unit: puede(usuario, 'ver_costos') ? int(i.costo ?? 0, { what: 'el costo' }) : 0,
               },
         ),
       }
@@ -484,12 +502,14 @@ export const ACTIONS = {
   ventas: {
     rol: 'todos',
     async run(body, { sql, usuario }) {
-      const dueno = esDueno(usuario)
-      // Los empleados solo ven las ventas de hoy (para controlar que las cargaron); el historial es del dueño.
-      const { desde, hasta } = dueno ? periodo(body) : { desde: hoy(), hasta: sumarDias(hoy(), 1) }
-      // El vendedor ve las suyas; el encargado, las de su local; el dueño, todas o las del local elegido.
+      const dueno = puede(usuario, 'ver_costos')
+      // Sin permiso de historial, solo las ventas de hoy (para controlar que las cargaron).
+      const { desde, hasta } = puede(usuario, 'ventas_historial')
+        ? periodo(body)
+        : { desde: hoy(), hasta: sumarDias(hoy(), 1) }
+      // Sin permiso de ver todo el local, solo las propias. El dueño ve todas o las del local elegido.
       let [filtro, params] = filtroLocal(alcance(body, usuario), 'v.sucursal_id', [desde, hasta])
-      if (usuario.rol === 'vendedor') {
+      if (!puede(usuario, 'ventas_local')) {
         filtro += ` and v.usuario_id = $${params.length + 1}`
         params = [...params, usuario.id]
       }
@@ -553,12 +573,13 @@ export const ACTIONS = {
    * Gastos = egresos de caja (gastos fijos, variables, pagos a proveedores y otros), sin los retiros del dueño.
    */
   balance: {
-    rol: 'dueno',
+    rol: 'todos',
+    permiso: 'ver_totales',
     async run(body, { sql, usuario }) {
       const p = periodo(body)
       const sucursal = alcance(body, usuario)
       let [fv, pv] = filtroLocal(sucursal, 'sucursal_id', [p.desde, p.hasta])
-      if (usuario.rol === 'vendedor') {
+      if (!puede(usuario, 'ventas_local')) {
         fv += ` and usuario_id = $${pv.length + 1}`
         pv = [...pv, usuario.id]
       }
@@ -570,7 +591,7 @@ export const ACTIONS = {
              from ventas where estado = 'ok' and fecha >= $1 and fecha < $2${fv}`,
           pv,
         ),
-        usuario.rol === 'vendedor'
+        !puede(usuario, 'ver_caja')
           ? [{ total: 0 }]
           : sql.query(
               `select coalesce(sum(monto), 0)::int as total from caja
@@ -591,13 +612,16 @@ export const ACTIONS = {
     },
   },
   anularVenta: {
-    rol: 'encargado',
+    rol: 'todos',
+    permiso: 'anular_ventas',
     async run({ id }, { sql, usuario }) {
       if (!esDueno(usuario)) {
         const [v] = await sql.query('select sucursal_id, fecha::text as fecha from ventas where id = $1', [uuid(id)])
         if (v?.sucursal_id !== usuario.sucursal_id) fail('sin_permiso', 'Esa venta es de otro local.', 403)
-        // El encargado corrige las ventas de hoy; las de días anteriores las anula el dueño.
-        if (v.fecha !== hoy()) fail('sin_permiso', 'Las ventas de días anteriores las anula el dueño.', 403)
+        // Sin permiso de historial, solo se corrigen las ventas de hoy.
+        if (v.fecha !== hoy() && !puede(usuario, 'ventas_historial')) {
+          fail('sin_permiso', 'Las ventas de días anteriores las anula el dueño.', 403)
+        }
       }
       const [{ anular_venta: ok }] = await sql.query('select anular_venta($1, $2)', [uuid(id), usuario.id])
       return ok ? { ok } : fail('no_existe', 'Esa venta ya estaba anulada.')
@@ -606,7 +630,8 @@ export const ACTIONS = {
 
   // ---------- Proveedores, compras y deudas (solo el dueño) ----------
   guardarProveedor: {
-    rol: 'dueno',
+    rol: 'todos',
+    permiso: 'compras',
     async run({ proveedor: p }, { sql }) {
       const values = [
         required(p?.nombre, 'el nombre', 80),
@@ -629,13 +654,15 @@ export const ACTIONS = {
     },
   },
   registrarCompra: {
-    rol: 'dueno',
+    rol: 'todos',
+    permiso: 'compras',
     async run({ compra: c }, { sql, usuario }) {
       const items = Array.isArray(c?.items) ? c.items : []
       if (!items.length || items.length > 200) fail('compra_vacia', 'Agregá al menos un producto.')
       const pago = int(c.pago ?? 0, { what: 'lo pagado' })
       const payload = {
-        sucursal_id: uuid(c.sucursalId, 'el local al que llega'),
+        // Quien no es dueño compra para su local.
+        sucursal_id: esDueno(usuario) ? uuid(c.sucursalId, 'el local al que llega') : local({}, usuario),
         proveedor_id: optUuid(c.proveedorId),
         fecha: fechaHecho(c.fecha),
         vencimiento: fecha(c.vencimiento),
@@ -657,7 +684,8 @@ export const ACTIONS = {
     },
   },
   compras: {
-    rol: 'dueno',
+    rol: 'todos',
+    permiso: 'compras',
     async run(body, { sql, usuario }) {
       const [filtro, params] = filtroLocal(alcance(body, usuario), 'c.sucursal_id', [])
       return sql.query(
@@ -674,7 +702,8 @@ export const ACTIONS = {
     },
   },
   pagarCompra: {
-    rol: 'dueno',
+    rol: 'todos',
+    permiso: 'compras',
     async run({ compraId, monto, cuenta: cta, fecha: f, sucursalId }, { sql, usuario }) {
       const [compra] = await sql.query(
         `select c.id, c.numero, c.proveedor_id, c.sucursal_id,
@@ -683,6 +712,9 @@ export const ACTIONS = {
         [uuid(compraId, 'la compra')],
       )
       if (!compra) fail('no_existe', 'Esa compra no existe.', 404)
+      if (!esDueno(usuario) && compra.sucursal_id !== usuario.sucursal_id) {
+        fail('sin_permiso', 'Esa compra es de otro local.', 403)
+      }
       const pago = int(monto, { min: 1, what: 'el monto' })
       if (pago > Number(compra.saldo)) fail('invalido', 'El pago es mayor que lo que se debe.')
       // Sale de la caja del local que se elija (por defecto, el local al que llegó la compra).
@@ -690,7 +722,7 @@ export const ACTIONS = {
         `insert into caja (sucursal_id, fecha, tipo, cuenta, monto, categoria, descripcion, compra_id, proveedor_id, usuario_id)
          values ($1, coalesce($2::date, current_date), 'egreso', $3, $4, 'pago_proveedor', $5, $6, $7, $8)`,
         [
-          optUuid(sucursalId) ?? compra.sucursal_id,
+          (esDueno(usuario) ? optUuid(sucursalId) : local({}, usuario)) ?? compra.sucursal_id,
           fechaHecho(f),
           cuenta(cta),
           pago,
@@ -704,8 +736,13 @@ export const ACTIONS = {
     },
   },
   anularCompra: {
-    rol: 'dueno',
+    rol: 'todos',
+    permiso: 'compras',
     async run({ id }, { sql, usuario }) {
+      if (!esDueno(usuario)) {
+        const [c] = await sql.query('select sucursal_id from compras where id = $1', [uuid(id)])
+        if (c?.sucursal_id !== usuario.sucursal_id) fail('sin_permiso', 'Esa compra es de otro local.', 403)
+      }
       const [{ anular_compra: ok }] = await sql.query('select anular_compra($1, $2)', [uuid(id), usuario.id])
       return ok ? { ok } : fail('no_existe', 'Esa compra ya estaba anulada.')
     },
@@ -713,10 +750,11 @@ export const ACTIONS = {
 
   // ---------- Caja (el encargado ve y carga la de su local) ----------
   caja: {
-    rol: 'encargado',
+    rol: 'todos',
+    permiso: ['gastos', 'ver_caja'],
     async run(body, { sql, usuario }) {
       const sucursal = alcance(body, usuario)
-      const dueno = esDueno(usuario)
+      const dueno = puede(usuario, 'ver_caja')
       // El encargado carga y ve los gastos de su local de hoy; los saldos y las ventas en la caja son del dueño.
       const { desde, hasta } = dueno ? periodo(body) : { desde: hoy(), hasta: sumarDias(hoy(), 1) }
       let [filtro, params] = filtroLocal(sucursal, 'c.sucursal_id', [desde, hasta])
@@ -751,7 +789,8 @@ export const ACTIONS = {
     },
   },
   registrarMovimiento: {
-    rol: 'encargado',
+    rol: 'todos',
+    permiso: 'gastos',
     async run({ movimiento: m }, { sql, usuario }) {
       const tipo = ['ingreso', 'egreso'].includes(m?.tipo) ? m.tipo : fail('invalido', 'Elegí si entra o sale plata.')
       const categoria = CATEGORIAS[tipo].includes(m.categoria) ? m.categoria : fail('invalido', 'Elegí la categoría.')
@@ -787,7 +826,8 @@ export const ACTIONS = {
     },
   },
   borrarMovimiento: {
-    rol: 'encargado',
+    rol: 'todos',
+    permiso: 'gastos',
     async run({ id }, { sql, usuario }) {
       // Los cobros de ventas y los pagos de compras se deshacen anulando la venta o la compra.
       // El encargado solo borra movimientos de su local que no sean aportes ni retiros.
@@ -802,7 +842,8 @@ export const ACTIONS = {
 
   // ---------- Gastos fijos: generales del negocio o de cada local ----------
   gastosFijos: {
-    rol: 'encargado',
+    rol: 'todos',
+    permiso: ['gastos', 'ver_caja', 'finanzas'],
     async run(_, { sql, usuario }) {
       // Se marca si ya se pagó este mes (hay un pago en la caja con ese gasto).
       const params = esDueno(usuario) ? [primerDiaMes()] : [primerDiaMes(), usuario.sucursal_id]
@@ -861,7 +902,8 @@ export const ACTIONS = {
    * Las compras de mercadería no son gasto: se vuelven costo cuando el producto se vende.
    */
   finanzas: {
-    rol: 'dueno',
+    rol: 'todos',
+    permiso: 'finanzas',
     async run(body, { sql, usuario }) {
       const per = periodo(body)
       const { desde, hasta, factor } = per
@@ -988,11 +1030,14 @@ export const ACTIONS = {
           fijos: fijosMes,
           otrosEgresos: variables.variables + variables.otros,
         }),
-        porLocal: porLocal.map((l) => {
-          const contribucion = l.ventas - l.costo - l.comision
-          const fijosLocal = parte(l.fijos)
-          return { ...l, fijos: fijosLocal, contribucion, resultado: contribucion - fijosLocal - l.variables }
-        }),
+        // Quien no es dueño ve solo su local.
+        porLocal: porLocal
+          .filter((l) => esDueno(usuario) || l.id === sucursal)
+          .map((l) => {
+            const contribucion = l.ventas - l.costo - l.comision
+            const fijosLocal = parte(l.fijos)
+            return { ...l, fijos: fijosLocal, contribucion, resultado: contribucion - fijosLocal - l.variables }
+          }),
         productos: productos.map((p) => ({ ...p, ganancia: p.ventas - p.costo - p.comision })),
         deudas,
         stock: { costo: Number(stock.costo), venta: Number(stock.venta), unidades: stock.unidades },
@@ -1009,7 +1054,7 @@ export const ACTIONS = {
       const [filtro, params] = filtroLocal(alcance(body, usuario), 'v.sucursal_id', [])
       return sql.query(
         `select c.id, c.nombre, c.telefono, c.notas,
-                count(v.id)::int as compras, ${esDueno(usuario) ? 'coalesce(sum(v.total), 0)::int' : 'null::int'} as total,
+                count(v.id)::int as compras, ${puede(usuario, 'ver_totales') ? 'coalesce(sum(v.total), 0)::int' : 'null::int'} as total,
                 max(v.fecha) as ultima,
                 coalesce(sum(v.total - coalesce((select sum(monto) from cobros k where k.venta_id = v.id), 0))
                          filter (where v.estado_pago = 'fiada'), 0)::int as debe
@@ -1041,7 +1086,8 @@ export const ACTIONS = {
     },
   },
   guardarCliente: {
-    rol: 'encargado',
+    rol: 'todos',
+    permiso: 'editar_clientes',
     async run({ cliente: c }, { sql }) {
       const values = [
         required(c?.nombre, 'el nombre', 80),
@@ -1071,7 +1117,8 @@ export const ACTIONS = {
    * URL. Sin Blob configurado (pruebas en la compu), devuelve la imagen embebida.
    */
   subirFoto: {
-    rol: 'dueno',
+    rol: 'todos',
+    permiso: 'productos',
     async run({ imagen }, { usuario }) {
       const data = String(imagen ?? '')
       const m = /^data:image\/(webp|jpeg|png);base64,([A-Za-z0-9+/=]+)$/.exec(data)
@@ -1112,8 +1159,8 @@ export const ACTIONS = {
           [sucursal],
         ),
       ])
-      // Arqueo a ciegas: los empleados cuentan sin ver cuánto debería haber ni los totales del turno.
-      if (!esDueno(usuario)) {
+      // Arqueo a ciegas: sin permiso de ver la caja, se cuenta sin ver cuánto debería haber ni los totales del turno.
+      if (!puede(usuario, 'ver_caja')) {
         return {
           turno: turno ? { id: turno.id, abierto_at: turno.abierto_at, abrio: turno.abrio } : null,
           ultimo: ultimo ? { cerrado_at: ultimo.cerrado_at, cerro: ultimo.cerro } : null,
@@ -1126,6 +1173,7 @@ export const ACTIONS = {
   },
   abrirCaja: {
     rol: 'todos',
+    permiso: 'arqueo',
     async run(body, { sql, usuario }) {
       const sucursal = local(body, usuario)
       const contado = int(body.contado, { what: 'el efectivo contado' })
@@ -1143,6 +1191,7 @@ export const ACTIONS = {
   },
   cerrarCaja: {
     rol: 'todos',
+    permiso: 'arqueo',
     async run(body, { sql, usuario }) {
       const sucursal = local(body, usuario)
       const contado = int(body.contado, { what: 'el efectivo contado' })
@@ -1154,12 +1203,13 @@ export const ACTIONS = {
       )
       if (!turno) fail('caja_cerrada', 'La caja de este local no está abierta.')
       await ajustarDiferencia(sql, sucursal, usuario, contado - esperado, 'al cerrar la caja')
-      if (!esDueno(usuario)) return { ok: true }
+      if (!puede(usuario, 'ver_caja')) return { ok: true }
       return { ...(await resumenTurno(sql, turno)), diferencia: contado - esperado }
     },
   },
   turnos: {
-    rol: 'dueno',
+    rol: 'todos',
+    permiso: 'ver_caja',
     async run(body, { sql, usuario }) {
       const [filtro, params] = filtroLocal(alcance(body, usuario), 't.sucursal_id', [])
       return sql.query(

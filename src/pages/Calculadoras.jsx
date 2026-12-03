@@ -63,7 +63,7 @@ export default function Calculadoras() {
 // ---------- Precio de venta ----------
 
 function Precio() {
-  const { inicio, run } = useApp()
+  const { inicio, run, puede } = useApp()
   const { data } = useData('productos')
   const medios = inicio.medios.filter((m) => m.activo)
   const [productoId, setProductoId] = useState('')
@@ -285,7 +285,7 @@ function Precio() {
                 <p className="text-sm text-mute">Exacto: {money(r.precioExacto)}, redondeado hacia arriba.</p>
               )}
               <Desglose a={r} />
-              {producto && r.precio !== producto.precio && (
+              {producto && puede('productos') && r.precio !== producto.precio && (
                 <Button
                   busy={saving}
                   onClick={async () => {

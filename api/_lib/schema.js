@@ -1,6 +1,6 @@
 // Esquema de la base. Se crea solo la primera vez que una función usa la base; cada cambio futuro
 // del esquema sube SCHEMA_VERSION y agrega sentencias idempotentes.
-export const SCHEMA_VERSION = '5'
+export const SCHEMA_VERSION = '6'
 
 // Gastos fijos con los que arranca: generales del negocio y, en cada local, los propios (todos en $0, editables).
 const GASTOS_INICIALES = `insert into gastos_fijos (nombre, monto, orden, sucursal_id)
@@ -310,6 +310,9 @@ export const SCHEMA = [
    on conflict do nothing`,
   `update ventas v set cliente_id = c.id from clientes c
     where v.cliente_id is null and trim(v.cliente) <> '' and lower(trim(v.cliente)) = lower(c.nombre)`,
+
+  // ---------- Permisos que el dueño personaliza a cada usuario (solo los que cambian respecto de su rol) ----------
+  `alter table usuarios add column if not exists permisos jsonb not null default '{}'`,
 
   // ---------- Fotos de productos (URL de Vercel Blob) ----------
   `alter table productos add column if not exists foto text not null default ''`,

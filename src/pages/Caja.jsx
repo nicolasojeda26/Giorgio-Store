@@ -29,8 +29,11 @@ const MANUALES = {
 const DEL_DUENO = ['aporte', 'retiro']
 
 export default function Caja() {
-  const { run, dueno, sucursal, nombreLocal } = useApp()
+  const { run, dueno, puede, sucursal, nombreLocal } = useApp()
   const todos = dueno && !sucursal
+  // Ver saldos, el historial y los cierres de caja: permiso "ver_caja". Cargar gastos: permiso "gastos".
+  const verCaja = puede('ver_caja')
+  const cargar = puede('gastos')
   const [per, setPer] = useState(periodoHoy('dia'))
   const { data, error } = useData('caja', per)
   const gastos = useData('gastosFijos')
@@ -52,30 +55,32 @@ export default function Caja() {
   return (
     <>
       <PageHeader
-        title={dueno ? 'Caja' : 'Gastos'}
+        title={verCaja ? 'Caja' : 'Gastos'}
         subtitle={todos ? 'Todos los locales' : nombreLocal(sucursal)}
         action={
-          <Button variant="gold" onClick={() => setNuevo({ tipo: 'egreso' })}>
-            <Plus size={18} strokeWidth={2} aria-hidden="true" />
-            <span className="hidden sm:inline">Nuevo movimiento</span>
-            <span className="sm:hidden">Nuevo</span>
-          </Button>
+          cargar && (
+            <Button variant="gold" onClick={() => setNuevo({ tipo: 'egreso' })}>
+              <Plus size={18} strokeWidth={2} aria-hidden="true" />
+              <span className="hidden sm:inline">Nuevo movimiento</span>
+              <span className="sm:hidden">Nuevo</span>
+            </Button>
+          )
         }
       >
         <p className="mt-2 max-w-prose text-mute-ink">
-          {dueno
+          {verCaja
             ? 'La plata que entra y sale, por cuenta. Las ventas y los pagos a proveedores se anotan solos.'
             : 'Cargá acá lo que se paga desde el local: gastos fijos, compras chicas, otros gastos. Abajo ves lo que se cargó hoy.'}
         </p>
       </PageHeader>
       <Ayuda id="caja" guia="caja">
-        {dueno
+        {verCaja
           ? 'Arriba ves la plata de cada cuenta. Las ventas, cobros y pagos a proveedores se anotan solos; a mano cargás gastos, aportes y retiros. Abajo está el historial de aperturas y cierres de caja.'
           : 'Cargá acá cada gasto que se paga desde el local (alquiler, luz, bolsas, limpieza). Arriba aparecen los gastos fijos del mes que faltan pagar.'}
       </Ayuda>
 
-      {/* Los saldos y los totales son del dueño. */}
-      {dueno && (
+      {/* Los saldos y los totales: dueño o quien tenga "ver_caja". */}
+      {verCaja && data?.saldos && (
         <>
           <section aria-label="Saldos" className="grid gap-3 sm:grid-cols-3">
             {Object.entries(CUENTAS).map(([key, label]) => (
@@ -94,7 +99,7 @@ export default function Caja() {
         </>
       )}
 
-      {pendientes.length > 0 && esActual(per) && (
+      {cargar && pendientes.length > 0 && esActual(per) && (
         <section className={`${cardClass} mt-4 p-5`} aria-labelledby="pendientes">
           <h2 id="pendientes" className="font-display text-[1.5rem]">
             Gastos fijos sin pagar este mes
@@ -133,7 +138,7 @@ export default function Caja() {
         </section>
       )}
 
-      {dueno ? (
+      {verCaja ? (
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
           <PeriodPicker value={per} onChange={setPer} />
           <p className="text-sm text-mute-ink">
@@ -164,7 +169,7 @@ export default function Caja() {
       )}
       <ul className="mt-4 divide-y divide-line rounded-md border border-line bg-white/55">
         {movimientos.map((m) => {
-          const manual = !m.venta_id && !m.compra_id && (dueno || !DEL_DUENO.includes(m.categoria))
+          const manual = cargar && !m.venta_id && !m.compra_id && (dueno || !DEL_DUENO.includes(m.categoria))
           return (
             <li key={m.id} className="flex items-center gap-3 px-4 py-3">
               <span
@@ -210,7 +215,7 @@ export default function Caja() {
         })}
       </ul>
 
-      {data && dueno && <Turnos />}
+      {data && verCaja && <Turnos />}
       <Movimiento
         inicial={nuevo}
         gastos={gastos.data ?? []}

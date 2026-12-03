@@ -21,20 +21,21 @@ import {
 import Logo from './Logo.jsx'
 import LocalPicker from './LocalPicker.jsx'
 import { ROLES, useApp } from '../lib/app.jsx'
+import { FIADOS_ACTIVOS } from '../lib/config.js'
 
-// rol: quién la ve. 'encargado' = encargados y dueño.
+// permiso: quién la ve (alcanza con uno de la lista; el dueño ve todo). rol 'dueno': solo el dueño.
 const NAV = [
   { to: '/', label: 'Inicio', icon: House, end: true },
   { to: '/ventas', label: 'Ventas', icon: Receipt },
   { to: '/productos', label: 'Stock', icon: Package },
-  { to: '/fiados', label: 'Fiados', icon: HandCoins },
+  { to: '/fiados', label: 'Fiados', icon: HandCoins, oculto: !FIADOS_ACTIVOS },
   { to: '/clientes', label: 'Clientes', icon: Users },
-  { to: '/traspasos', label: 'Traspasos', icon: ArrowLeftRight, rol: 'encargado' },
-  { to: '/compras', label: 'Compras', icon: Truck, rol: 'dueno' },
-  // El encargado la ve como "Gastos": carga gastos de su local, sin saldos.
-  { to: '/caja', label: 'Caja', labelEncargado: 'Gastos', icon: Wallet, rol: 'encargado' },
-  { to: '/finanzas', label: 'Finanzas', icon: ChartColumn, rol: 'dueno' },
-  { to: '/calculadoras', label: 'Calculadoras', icon: Calculator, rol: 'dueno' },
+  { to: '/traspasos', label: 'Traspasos', icon: ArrowLeftRight, permiso: ['traspasos'] },
+  { to: '/compras', label: 'Compras', icon: Truck, permiso: ['compras'] },
+  // Quien solo carga gastos (sin ver saldos) la ve como "Gastos".
+  { to: '/caja', label: 'Caja', icon: Wallet, permiso: ['gastos', 'ver_caja'] },
+  { to: '/finanzas', label: 'Finanzas', icon: ChartColumn, permiso: ['finanzas'] },
+  { to: '/calculadoras', label: 'Calculadoras', icon: Calculator, permiso: ['finanzas'] },
   { to: '/equipo', label: 'Equipo', icon: UserCog, rol: 'dueno' },
   { to: '/guia', label: 'Guía', icon: BookOpen },
   { to: '/ajustes', label: 'Ajustes', icon: Settings },
@@ -43,12 +44,12 @@ const NAV = [
 const TABS = ['/', '/ventas', '/productos']
 
 export default function Layout() {
-  const { usuario, dueno, encargado, inicio, toast, logout } = useApp()
+  const { usuario, dueno, puede, inicio, toast, logout } = useApp()
   const { pathname } = useLocation()
   const [menu, setMenu] = useState(false)
-  const items = NAV.filter((item) => !item.rol || (item.rol === 'dueno' ? dueno : encargado)).map((item) =>
-    !dueno && item.labelEncargado ? { ...item, label: item.labelEncargado } : item,
-  )
+  const items = NAV.filter(
+    (item) => !item.oculto && (item.rol === 'dueno' ? dueno : !item.permiso || puede(...item.permiso)),
+  ).map((item) => (item.to === '/caja' && !puede('ver_caja') ? { ...item, label: 'Gastos' } : item))
   const bajos = inicio?.stockBajo.length ?? 0
 
   useEffect(() => setMenu(false), [pathname])

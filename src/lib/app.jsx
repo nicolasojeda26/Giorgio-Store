@@ -120,8 +120,10 @@ export function AppProvider({ children }) {
     return {
       usuario,
       dueno,
-      // Encargado o dueño: corrige stock, maneja la caja del local y hace traspasos.
+      // Encargado o dueño (solo para textos); lo que cada uno puede hacer sale de puede().
       encargado: dueno || usuario?.rol === 'encargado',
+      // Permisos efectivos (los del rol con los cambios del dueño; ver shared/permisos.js). Uno o varios (alcanza uno).
+      puede: (...claves) => dueno || claves.some((k) => Boolean(inicio?.usuario?.puede?.[k])),
       sucursal,
       setSucursal,
       sucursales,

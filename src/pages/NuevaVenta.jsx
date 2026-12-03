@@ -26,6 +26,7 @@ import {
   selectClass,
 } from '../components/ui.jsx'
 import Ayuda from '../components/Ayuda.jsx'
+import { FIADOS_ACTIVOS } from '../lib/config.js'
 
 /*
  * Nueva venta, con el mismo recorrido que Treinta (la app que ya usan en el local):
@@ -340,20 +341,22 @@ export default function NuevaVenta() {
             />
 
             <section className={`${cardClass} space-y-5 p-5`}>
-              <div>
-                <p className="text-[0.9375rem] font-semibold">¿Cómo se pagó?</p>
-                <div className="mt-2">
-                  <Chips
-                    label="Estado del pago"
-                    value={detalle.estado}
-                    onChange={setD('estado')}
-                    options={[
-                      { value: 'pagada', label: 'Pagada' },
-                      { value: 'fiada', label: 'Fiada (queda debiendo)' },
-                    ]}
-                  />
+              {FIADOS_ACTIVOS && (
+                <div>
+                  <p className="text-[0.9375rem] font-semibold">¿Cómo se pagó?</p>
+                  <div className="mt-2">
+                    <Chips
+                      label="Estado del pago"
+                      value={detalle.estado}
+                      onChange={setD('estado')}
+                      options={[
+                        { value: 'pagada', label: 'Pagada' },
+                        { value: 'fiada', label: 'Fiada (queda debiendo)' },
+                      ]}
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
               {!fiada && !detalle.mixto && (
                 <div>
                   <p className="text-[0.9375rem] font-semibold">Medio de pago</p>
@@ -737,9 +740,10 @@ function PagoMixto({ detalle, setDetalle, medios, total, pagado }) {
 }
 
 function Resumen({ pagos, medios, subtotal, total, descuento, fiada, medio, items, productos, error, saving }) {
-  const { dueno, inicio } = useApp()
+  const { puede, inicio } = useApp()
+  const costos = puede('ver_costos')
   const iva = inicio.ajustes.iva_comision
-  const comision = !dueno
+  const comision = !costos
     ? 0
     : pagos.length
       ? pagos.reduce(
@@ -783,7 +787,7 @@ function Resumen({ pagos, medios, subtotal, total, descuento, fiada, medio, item
               : 'Queda como fiado: se cobra después desde Fiados.'}
           </p>
         )}
-        {dueno && total > 0 && (
+        {costos && total > 0 && (
           <>
             {comision > 0 && (
               <div className="flex justify-between">

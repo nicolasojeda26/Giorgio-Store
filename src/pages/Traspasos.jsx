@@ -18,7 +18,7 @@ import {
 import Ayuda from '../components/Ayuda.jsx'
 
 /**
- * Traspasos de mercadería entre locales. El encargado manda desde su local; el dueño, de cualquiera a cualquiera.
+ * Traspasos de mercadería entre locales. Quien tenga el permiso manda desde su local; el dueño, de cualquiera a cualquiera.
  * La mercadería sale de un local y entra en el otro en el mismo momento.
  */
 export default function Traspasos() {
@@ -120,7 +120,7 @@ export default function Traspasos() {
 
 function NuevoTraspaso({ open, onClose }) {
   const { dueno, usuario, sucursal, activas, nombreLocal, run, notify } = useApp()
-  // El encargado siempre manda desde su local.
+  // Los empleados siempre mandan desde su local.
   const [origen, setOrigen] = useState(dueno ? sucursal || activas[0]?.id || '' : usuario.sucursal_id)
   const destinos = activas.filter((l) => l.id !== origen)
   const [destino, setDestino] = useState('')

@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { Check, Copy, MessageCircle, Minus, Pencil, UserPlus } from 'lucide-react'
+import { Check, Copy, MessageCircle, Minus, Pencil, RotateCcw, SlidersHorizontal, UserPlus } from 'lucide-react'
 import { useApp, useData } from '../lib/app.jsx'
 import { day } from '../lib/format.js'
 import { PERMISOS, ROLES_INFO, permisosDe } from '../lib/permisos.js'
+import { PERMISOS_EDITABLES, PERMISOS_POR_ROL } from '../../shared/permisos.js'
 import {
   Button,
   Chips,
@@ -19,7 +20,8 @@ import Ayuda from '../components/Ayuda.jsx'
 
 /**
  * Equipo: los usuarios del sistema y qué ve cada uno. Responde "¿cómo le creo un usuario al vendedor y qué le
- * queda oculto?": alta paso a paso, tarjetas por rol y la tabla completa de permisos.
+ * queda oculto?": alta paso a paso, tarjetas por rol y la tabla completa de permisos. Además, el dueño puede
+ * prender o apagar cada permiso a cada persona (editar usuario > Permisos).
  */
 export default function Equipo() {
   const { usuario, sucursales } = useApp()
@@ -49,14 +51,16 @@ export default function Equipo() {
         }
       >
         <p className="mt-2 max-w-prose text-mute-ink">
-          Cada persona entra con su email y su contraseña. Lo que ve depende de su rol y del local donde trabaja.
+          Cada persona entra con su email y su contraseña. Lo que ve depende de su rol y del local donde trabaja, y
+          podés ajustar los permisos de cada uno tocando el lápiz.
         </p>
       </PageHeader>
 
       <Ayuda id="equipo" guia="locales">
         Para que un vendedor empiece: tocá <strong>Agregar usuario</strong>, elegí <strong>Vendedor</strong> y su local,
-        y al final mandale por WhatsApp el mensaje con la dirección, su email y su contraseña inicial. Abajo ves qué le
-        queda oculto a cada rol.
+        y al final mandale por WhatsApp el mensaje con la dirección, su email y su contraseña inicial. Para darle o
+        quitarle algo a una persona (ver totales, contar stock, anular ventas…), tocá el lápiz y entrá en{' '}
+        <strong>Permisos</strong>.
       </Ayuda>
 
       <section aria-labelledby="usuarios-t" className="space-y-4">
@@ -84,6 +88,12 @@ export default function Equipo() {
                       {ROLES_INFO[u.rol].nombre} · {u.email}
                       {!u.activo && ' · no puede ingresar'}
                     </span>
+                    {u.personalizado && (
+                      <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-gold/30 px-2 py-0.5 text-xs font-bold text-ink">
+                        <SlidersHorizontal size={12} strokeWidth={2.2} aria-hidden="true" />
+                        Permisos a medida
+                      </span>
+                    )}
                     <span className="block text-xs text-mute-ink">
                       {u.ultimo_ingreso ? `Último ingreso: ${day(u.ultimo_ingreso)}` : 'Todavía no ingresó'}
                     </span>
@@ -119,6 +129,9 @@ function Roles() {
       <h2 id="roles-t" className="font-display text-[1.75rem]">
         Qué ve cada rol
       </h2>
+      <p className="mt-1 max-w-prose text-sm text-mute-ink">
+        Es lo que tiene cada persona al crearla. Después le podés cambiar cualquier permiso a alguien en particular.
+      </p>
       <div className="mt-3 grid gap-4 lg:grid-cols-3">
         {['vendedor', 'encargado', 'dueno'].map((rol) => (
           <RolCard key={rol} rol={rol} />
@@ -128,8 +141,15 @@ function Roles() {
   )
 }
 
-export function RolCard({ rol, compacta = false }) {
-  const { puede, no } = permisosDe(rol)
+/** Tarjeta de un rol. Con `efectivos` (los permisos reales de una persona) lista esos en vez de los del rol. */
+export function RolCard({ rol, compacta = false, efectivos = null }) {
+  const { puede, no } =
+    efectivos && rol !== 'dueno'
+      ? {
+          puede: PERMISOS_EDITABLES.filter((p) => efectivos[p.key]).map((p) => p.nombre),
+          no: PERMISOS_EDITABLES.filter((p) => !efectivos[p.key]).map((p) => p.nombre),
+        }
+      : permisosDe(rol)
   return (
     <article className={`${cardClass} p-5`} aria-labelledby={`rol-${rol}`}>
       <h3 id={`rol-${rol}`} className="font-display text-[1.5rem]">
@@ -185,7 +205,7 @@ function TablaPermisos() {
   return (
     <section aria-labelledby="tabla-t" className={`${cardClass} mt-6 p-5`}>
       <h2 id="tabla-t" className="font-display text-[1.5rem]">
-        Todos los permisos
+        Todos los permisos (por defecto)
       </h2>
       <div
         className="mt-3 overflow-x-auto"
@@ -298,6 +318,11 @@ function AltaUsuario({ open, onClose }) {
             <strong>{v.nombre}</strong> ya puede entrar como {ROLES_INFO[v.rol].nombre.toLowerCase()}
             {v.rol !== 'dueno' && ` en ${local}`}. Pasale estos datos:
           </p>
+          {v.rol !== 'dueno' && (
+            <p className="text-sm text-mute-ink">
+              Si querés darle o quitarle algo, tocá el lápiz al lado de su nombre y entrá en Permisos.
+            </p>
+          )}
           <pre className="whitespace-pre-wrap rounded-md bg-paper-2 p-4 font-sans text-sm">{mensaje}</pre>
           <div className="grid gap-3 sm:grid-cols-2">
             <a
@@ -442,6 +467,8 @@ function EditarUsuario({ user, onClose }) {
   const [busy, setBusy] = useState(false)
   const v = values ?? user
   const set = (f) => (value) => setValues({ ...v, [f]: value })
+  // Al cambiar el rol, los permisos vuelven a los de ese rol (después se pueden ajustar).
+  const setRol = (rol) => setValues({ ...v, rol, puede: { ...PERMISOS_POR_ROL[rol] } })
   const yo = v?.id === usuario.id
   const close = () => {
     setValues(null)
@@ -449,7 +476,7 @@ function EditarUsuario({ user, onClose }) {
     onClose()
   }
   return (
-    <Modal open={Boolean(user)} title="Editar usuario" onClose={close}>
+    <Modal open={Boolean(user)} title="Editar usuario" onClose={close} wide>
       {v && (
         <form
           noValidate
@@ -495,7 +522,7 @@ function EditarUsuario({ user, onClose }) {
                 <Chips
                   label="Rol"
                   value={v.rol}
-                  onChange={set('rol')}
+                  onChange={setRol}
                   options={[
                     { value: 'vendedor', label: 'Vendedor' },
                     { value: 'encargado', label: 'Encargado' },
@@ -538,6 +565,13 @@ function EditarUsuario({ user, onClose }) {
               className={inputClass}
             />
           </Field>
+          {v.rol !== 'dueno' && (
+            <PermisosEditor
+              rol={v.rol}
+              puede={v.puede ?? PERMISOS_POR_ROL[v.rol]}
+              onChange={(puede) => setValues({ ...v, puede })}
+            />
+          )}
           {!yo && (
             <Switch
               checked={v.activo}
@@ -552,5 +586,69 @@ function EditarUsuario({ user, onClose }) {
         </form>
       )}
     </Modal>
+  )
+}
+
+/**
+ * Permisos de una persona: arrancan como los de su rol y el dueño prende o apaga cada uno. Se guardan solo las
+ * diferencias con el rol (ver shared/permisos.js); el servidor los aplica en cuanto se guarda.
+ */
+function PermisosEditor({ rol, puede, onChange }) {
+  const base = PERMISOS_POR_ROL[rol]
+  const cambiados = PERMISOS_EDITABLES.filter((p) => Boolean(puede[p.key]) !== base[p.key]).length
+  const grupos = [...new Set(PERMISOS_EDITABLES.map((p) => p.grupo))]
+  return (
+    <fieldset className="rounded-md border border-line p-4">
+      <legend className="px-1 text-[0.9375rem] font-semibold">Permisos</legend>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-mute-ink" aria-live="polite">
+          {cambiados === 0
+            ? `Tiene los de ${ROLES_INFO[rol].nombre.toLowerCase()}.`
+            : `${cambiados === 1 ? '1 cambio' : `${cambiados} cambios`} sobre los de ${ROLES_INFO[rol].nombre.toLowerCase()}.`}
+        </p>
+        {cambiados > 0 && (
+          <button
+            type="button"
+            onClick={() => onChange({ ...base })}
+            className="inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold underline underline-offset-4"
+          >
+            <RotateCcw size={14} strokeWidth={2} aria-hidden="true" />
+            Volver a los del rol
+          </button>
+        )}
+      </div>
+      {grupos.map((grupo) => (
+        <div key={grupo} className="mt-3">
+          <p className="eyebrow text-gold-deep">{grupo}</p>
+          <ul className="mt-1 divide-y divide-line">
+            {PERMISOS_EDITABLES.filter((p) => p.grupo === grupo).map((p) => {
+              const on = Boolean(puede[p.key])
+              return (
+                <li key={p.key} className="flex items-center justify-between gap-3 py-2">
+                  <span className="min-w-0">
+                    <span className="block text-[0.9375rem] font-semibold">
+                      {p.nombre}
+                      {on !== base[p.key] && (
+                        <span className="ml-2 rounded-full bg-gold/30 px-2 py-0.5 text-xs font-bold">cambiado</span>
+                      )}
+                    </span>
+                    <span className="block text-sm text-mute-ink">{p.detalle}</span>
+                  </span>
+                  <Switch
+                    compact
+                    checked={on}
+                    onChange={(valor) => onChange({ ...puede, [p.key]: valor })}
+                    label={p.nombre}
+                  />
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      ))}
+      <p className="mt-3 text-sm text-mute-ink">
+        Siempre trabaja solo en su local. Crear usuarios, locales, medios de pago y gastos fijos queda para el dueño.
+      </p>
+    </fieldset>
   )
 }

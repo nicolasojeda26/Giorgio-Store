@@ -17,7 +17,7 @@ const hora = (iso) =>
  * Funciona por local: el dueño tiene que tener un local elegido.
  */
 export default function CajaDelDia() {
-  const { dueno, sucursal, nombreLocal } = useApp()
+  const { dueno, puede, sucursal, nombreLocal } = useApp()
   const { data } = useData(sucursal ? 'turno' : null)
   const [modo, setModo] = useState(null) // abrir | cerrar
   if (!sucursal) {
@@ -43,20 +43,22 @@ export default function CajaDelDia() {
             </h2>
             <p className="text-sm text-mute-ink">
               {t
-                ? `Desde las ${hora(t.abierto_at)}${t.abrio ? `, la abrió ${t.abrio}` : ''}${dueno ? ` · vendido ${money(t.ventas)}` : ''}`
+                ? `Desde las ${hora(t.abierto_at)}${t.abrio ? `, la abrió ${t.abrio}` : ''}${puede('ver_caja') && t.ventas != null ? ` · vendido ${money(t.ventas)}` : ''}`
                 : data.ultimo
                   ? `Última vez cerrada a las ${hora(data.ultimo.cerrado_at)}${data.ultimo.cerro ? ` por ${data.ultimo.cerro}` : ''}`
                   : 'Abrila al empezar el día, contando el efectivo del cajón.'}
             </p>
           </div>
         </div>
-        <Button
-          variant={t ? 'secondary' : 'primary'}
-          onClick={() => setModo(t ? 'cerrar' : 'abrir')}
-          className="min-h-11 px-4"
-        >
-          {t ? 'Cerrar caja' : 'Abrir caja'}
-        </Button>
+        {puede('arqueo') && (
+          <Button
+            variant={t ? 'secondary' : 'primary'}
+            onClick={() => setModo(t ? 'cerrar' : 'abrir')}
+            className="min-h-11 px-4"
+          >
+            {t ? 'Cerrar caja' : 'Abrir caja'}
+          </Button>
+        )}
       </div>
       <Arqueo modo={modo} datos={data} onClose={() => setModo(null)} />
     </section>

@@ -20,7 +20,7 @@ import {
 import { RolCard } from './Equipo.jsx'
 
 export default function Ajustes() {
-  const { dueno, usuario, logout } = useApp()
+  const { dueno, usuario, inicio, logout } = useApp()
   return (
     <>
       <PageHeader title="Ajustes" />
@@ -41,7 +41,10 @@ export default function Ajustes() {
       {!dueno && (
         <section aria-label="Tu usuario" className="mt-4">
           <p className="eyebrow mb-2 text-gold-deep">Tu usuario</p>
-          <RolCard rol={usuario.rol} />
+          <RolCard rol={usuario.rol} efectivos={inicio?.usuario?.puede} />
+          <p className="mt-2 text-sm text-mute-ink">
+            Si necesitás algo más, pedíselo al dueño: lo cambia desde Equipo.
+          </p>
         </section>
       )}
       <Contrasena />

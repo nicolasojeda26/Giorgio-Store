@@ -747,3 +747,42 @@ test('abrir y cerrar caja: arqueo a ciegas para el empleado; el dueño ve el res
   const fin = await yo.ok('finanzas', {})
   assert.ok(fin.porEmpleado.some((e) => e.nombre === 'Carla' && e.cantidad > 0))
 })
+
+test('permisos editables: el dueño personaliza a un vendedor y el servidor lo respeta al instante', async () => {
+  const yo = client(s.deps, { ip: '10.0.0.20' })
+  await yo.ok('ingresar', { email: 'giorgio@mail.com', password: 'nueva-clave-1' })
+  const carla = (await yo.ok('usuarios')).find((u) => u.email === 'carla@mail.com')
+  assert.equal(carla.personalizado, false)
+  assert.equal(carla.puede.ver_totales, false)
+  // Antes: no ve el balance ni cuenta stock; sí ingresa mercadería.
+  assert.equal((await vendedora.call('balance', {})).status, 403)
+  assert.equal((await vendedora.call('moverStock', { productoId: perfumeA, tipo: 'ajuste', cantidad: 3 })).status, 403)
+  // El dueño le da totales y conteo, y le saca ingresar mercadería.
+  await yo.ok('guardarUsuario', {
+    usuario: { ...carla, puede: { ...carla.puede, ver_totales: true, contar_stock: true, ingresar_stock: false } },
+  })
+  const editada = (await yo.ok('usuarios')).find((u) => u.email === 'carla@mail.com')
+  assert.deepEqual(editada.permisos, { ver_totales: true, contar_stock: true, ingresar_stock: false })
+  assert.equal(editada.personalizado, true)
+  // Sin volver a entrar, ya rige.
+  assert.equal((await vendedora.call('balance', {})).status, 200)
+  assert.notEqual((await vendedora.ok('inicio')).hoy.total, null)
+  assert.equal((await vendedora.ok('inicio')).usuario.puede.contar_stock, true)
+  assert.equal((await vendedora.call('moverStock', { productoId: perfumeA, tipo: 'ajuste', cantidad: 3 })).status, 200)
+  assert.equal((await vendedora.call('moverStock', { productoId: perfumeA, tipo: 'ingreso', cantidad: 1 })).status, 403)
+  // Lo que no se le dio sigue cerrado.
+  assert.equal((await vendedora.call('finanzas', {})).status, 403)
+  assert.equal((await vendedora.call('usuarios', {})).status, 403)
+  // Cambiar el rol sin mandar permisos vuelve a los del rol nuevo.
+  await yo.ok('guardarUsuario', { usuario: { ...editada, rol: 'encargado', puede: undefined } })
+  const encargada = (await yo.ok('usuarios')).find((u) => u.email === 'carla@mail.com')
+  assert.deepEqual(encargada.permisos, {})
+  assert.equal(encargada.puede.gastos, true)
+  // Con permiso de finanzas, un encargado ve solo su local.
+  await yo.ok('guardarUsuario', { usuario: { ...encargada, puede: { ...encargada.puede, finanzas: true } } })
+  const otra = client(s.deps, { ip: '10.0.0.21' })
+  await otra.ok('ingresar', { email: 'carla@mail.com', password: 'clave-carla-1' })
+  const fin = await otra.ok('finanzas', { sucursalId: norte })
+  assert.equal(fin.sucursalId, centro)
+  assert.ok(fin.porLocal.every((l) => l.id === centro))
+})

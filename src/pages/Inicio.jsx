@@ -14,7 +14,7 @@ const PERIODOS = [
 ]
 
 export default function Inicio() {
-  const { usuario, dueno, encargado, inicio, sucursal, nombreLocal } = useApp()
+  const { usuario, dueno, puede, inicio, sucursal, nombreLocal } = useApp()
   const nombre = usuario.nombre.split(' ')[0]
   // Balance de hoy, la semana o el mes (como el inicio de Treinta). El dueño ve además el resultado y el punto de
   // equilibrio de ese mismo período.
@@ -92,12 +92,12 @@ export default function Inicio() {
               </>
             )}
           </dl>
-          <div className={`mt-5 grid gap-3 ${encargado ? 'grid-cols-2' : ''}`}>
+          <div className={`mt-5 grid gap-3 ${puede('gastos') ? 'grid-cols-2' : ''}`}>
             <Link to="/ventas/nueva" className="btn btn-gold w-full whitespace-nowrap px-3">
               <Plus size={18} strokeWidth={2} aria-hidden="true" />
               Nueva venta
             </Link>
-            {encargado && (
+            {puede('gastos') && (
               <Link
                 to="/caja?nuevo=gasto"
                 className="btn w-full whitespace-nowrap border border-paper/40 px-3 text-paper hover:border-paper"
@@ -295,32 +295,34 @@ function Deudas({ deudas, todos }) {
 
 /**
  * Inicio de encargados y vendedores: cuántas ventas se cargaron hoy (para controlar que no falte ninguna) y los
- * botones para cargar. Los montos totales, el balance y las ganancias los ve solo el dueño.
+ * botones para cargar. El monto vendido aparece solo si el dueño le dio el permiso "ver_totales".
  */
 function Hoy() {
-  const { usuario, encargado, inicio, nombreLocal } = useApp()
+  const { usuario, puede, inicio, nombreLocal } = useApp()
   const n = inicio.hoy.ventas
+  const total = inicio.hoy.total ?? null
   return (
     <section aria-labelledby="hoy" className="rounded-md bg-ink p-5 text-paper">
       <h2 id="hoy" className="font-display text-[1.75rem]">
         Hoy
       </h2>
       <p className="mt-2 text-mute">
-        {usuario.rol === 'vendedor' ? 'Cargaste' : `En ${nombreLocal(usuario.sucursal_id)} se cargaron`}
+        {puede('ventas_local') ? `En ${nombreLocal(usuario.sucursal_id)} se cargaron` : 'Cargaste'}
       </p>
       <p className="price text-[2.5rem] leading-tight text-gold">{n === 1 ? '1 venta' : `${n} ventas`}</p>
+      {total !== null && <p className="text-mute">Total vendido: {money(total)}</p>}
       <Link
         to="/ventas"
         className="mt-1 inline-flex min-h-11 items-center text-sm text-paper underline underline-offset-4"
       >
         Ver las ventas de hoy
       </Link>
-      <div className={`mt-4 grid gap-3 ${encargado ? 'grid-cols-2' : ''}`}>
+      <div className={`mt-4 grid gap-3 ${puede('gastos') ? 'grid-cols-2' : ''}`}>
         <Link to="/ventas/nueva" className="btn btn-gold w-full whitespace-nowrap px-3">
           <Plus size={18} strokeWidth={2} aria-hidden="true" />
           Nueva venta
         </Link>
-        {encargado && (
+        {puede('gastos') && (
           <Link
             to="/caja?nuevo=gasto"
             className="btn w-full whitespace-nowrap border border-paper/40 px-3 text-paper hover:border-paper"

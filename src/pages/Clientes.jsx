@@ -23,7 +23,7 @@ const whatsappNumero = (telefono) => {
  * fue la última vez, si debe algo y su historial.
  */
 export default function Clientes() {
-  const { encargado } = useApp()
+  const { puede } = useApp()
   const { data, error } = useData('clientes')
   const [query, setQuery] = useState('')
   const [abierto, setAbierto] = useState(null)
@@ -38,7 +38,7 @@ export default function Clientes() {
       <PageHeader
         title="Clientes"
         action={
-          encargado && (
+          puede('editar_clientes') && (
             <Button
               variant="secondary"
               onClick={() => setEditar({ nombre: '', telefono: '', notas: '' })}
@@ -54,8 +54,8 @@ export default function Clientes() {
         </p>
       </PageHeader>
       <Ayuda id="clientes" guia="clientes">
-        Los clientes se guardan solos cuando cargás una venta con su nombre. Tocá uno para ver qué compró, si debe algo
-        y escribirle por WhatsApp.
+        Los clientes se guardan solos cuando cargás una venta con su nombre. Tocá uno para ver qué compró y escribirle
+        por WhatsApp.
       </Ayuda>
 
       <div className="relative">
@@ -122,7 +122,8 @@ export default function Clientes() {
 }
 
 function Ficha({ id, onClose, onEditar }) {
-  const { encargado, dueno } = useApp()
+  const { puede } = useApp()
+  const totales = puede('ver_totales')
   const { data } = useData(id ? 'cliente' : null, { id })
   const c = data?.id === id ? data : null
   const validas = c?.compras.filter((v) => v.estado === 'ok') ?? []
@@ -146,7 +147,7 @@ function Ficha({ id, onClose, onEditar }) {
                 WhatsApp
               </a>
             )}
-            {encargado && (
+            {puede('editar_clientes') && (
               <Button
                 variant="secondary"
                 onClick={() => onEditar({ id: c.id, nombre: c.nombre, telefono: c.telefono, notas: c.notas })}
@@ -163,8 +164,8 @@ function Ficha({ id, onClose, onEditar }) {
             )}
           </div>
           {c.notas && <p className="text-mute-ink">{c.notas}</p>}
-          <dl className={`grid gap-3 text-sm ${dueno ? 'grid-cols-2' : 'grid-cols-1'}`}>
-            {dueno && (
+          <dl className={`grid gap-3 text-sm ${totales ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {totales && (
               <div className="rounded-md bg-paper-2 p-3">
                 <dt className="text-mute-ink">Compró</dt>
                 <dd className="text-[1.25rem] font-semibold tabular-nums">

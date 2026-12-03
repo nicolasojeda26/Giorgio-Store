@@ -4,6 +4,7 @@ import { CircleAlert, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useApp, useData } from '../lib/app.jsx'
 import { day, delPeriodo, money, nombrePeriodo, number, percent, periodoHoy } from '../lib/format.js'
 import PeriodPicker from '../components/PeriodPicker.jsx'
+import { FIADOS_ACTIVOS } from '../lib/config.js'
 import {
   Button,
   Chips,
@@ -23,7 +24,7 @@ import {
 import Ayuda from '../components/Ayuda.jsx'
 
 export default function Finanzas() {
-  const { sucursal, nombreLocal } = useApp()
+  const { dueno, sucursal, nombreLocal } = useApp()
   const [per, setPer] = useState(periodoHoy('mes'))
   const { data, error } = useData('finanzas', per)
 
@@ -36,8 +37,8 @@ export default function Finanzas() {
       </PageHeader>
       <Ayuda id="finanzas" guia="finanzas">
         Elegí Día, Semana o Mes. El <strong>resultado</strong> es lo que ganaste después de mercadería, comisiones y
-        gastos; el <strong>punto de equilibrio</strong>, cuánto hay que vender para no perder. Estos números los ves
-        solo vos.
+        gastos; el <strong>punto de equilibrio</strong>, cuánto hay que vender para no perder.
+        {dueno ? ' Estos números los ves vos y a quien le des el permiso en Equipo.' : ' Son los números de tu local.'}
       </Ayuda>
       {error && <p className="text-danger">{error}</p>}
       {!data ? (
@@ -51,7 +52,7 @@ export default function Finanzas() {
           <Rentabilidad productos={data.productos} />
           <PorEmpleado empleados={data.porEmpleado} />
           <GastosFijos />
-          <Patrimonio data={data} />
+          {dueno && <Patrimonio data={data} />}
         </>
       )}
     </>
@@ -447,7 +448,8 @@ function PorLocal({ data }) {
 }
 
 function GastosFijos() {
-  const { run, sucursal } = useApp()
+  // Los ve quien tiene Finanzas; cargarlos o cambiarlos, solo el dueño.
+  const { run, sucursal, dueno } = useApp()
   // Siempre todos: los generales y los de cada local, cada uno con su etiqueta.
   const { data } = useData('gastosFijos', { sucursalId: null })
   const [editar, setEditar] = useState(null)
@@ -464,16 +466,18 @@ function GastosFijos() {
           </h2>
           <p className="text-sm text-mute-ink">Lo que se paga todos los meses, se venda o no. Total: {money(total)}.</p>
         </div>
-        <Button
-          variant="secondary"
-          onClick={() =>
-            setEditar({ nombre: '', monto: '', dia_pago: '', activo: true, sucursal_id: sucursal || null })
-          }
-          className="min-h-11 px-4"
-        >
-          <Plus size={16} strokeWidth={2} aria-hidden="true" />
-          Agregar
-        </Button>
+        {dueno && (
+          <Button
+            variant="secondary"
+            onClick={() =>
+              setEditar({ nombre: '', monto: '', dia_pago: '', activo: true, sucursal_id: sucursal || null })
+            }
+            className="min-h-11 px-4"
+          >
+            <Plus size={16} strokeWidth={2} aria-hidden="true" />
+            Agregar
+          </Button>
+        )}
       </div>
       <ul className="mt-3 divide-y divide-line">
         {gastos.map((g) => (
@@ -487,22 +491,26 @@ function GastosFijos() {
               </span>
             </span>
             <span className={`tabular-nums ${g.monto === 0 ? 'text-mute-ink' : ''}`}>{money(g.monto)}</span>
-            <button
-              type="button"
-              onClick={() => setEditar(g)}
-              aria-label={`Editar ${g.nombre}`}
-              className="grid size-11 place-items-center rounded-full hover:bg-ink/5"
-            >
-              <Pencil size={16} strokeWidth={1.8} />
-            </button>
-            <button
-              type="button"
-              onClick={() => setBorrar(g)}
-              aria-label={`Borrar ${g.nombre}`}
-              className="grid size-11 place-items-center rounded-full text-mute-ink hover:text-danger"
-            >
-              <Trash2 size={16} strokeWidth={1.8} />
-            </button>
+            {dueno && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setEditar(g)}
+                  aria-label={`Editar ${g.nombre}`}
+                  className="grid size-11 place-items-center rounded-full hover:bg-ink/5"
+                >
+                  <Pencil size={16} strokeWidth={1.8} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBorrar(g)}
+                  aria-label={`Borrar ${g.nombre}`}
+                  className="grid size-11 place-items-center rounded-full text-mute-ink hover:text-danger"
+                >
+                  <Trash2 size={16} strokeWidth={1.8} />
+                </button>
+              </>
+            )}
           </li>
         ))}
       </ul>
@@ -656,7 +664,7 @@ function Patrimonio({ data }) {
       <h2 id="patrimonio" className="sr-only">
         Stock y deudas
       </h2>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className={`grid gap-3 sm:grid-cols-2 ${FIADOS_ACTIVOS ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
         <Stat
           label="Mercadería en stock (al costo)"
           value={money(data.stock.costo)}
@@ -669,7 +677,9 @@ function Patrimonio({ data }) {
           tone={deuda > 0 ? 'danger' : 'default'}
           hint={data.deudas.length === 1 ? '1 compra con saldo' : `${data.deudas.length} compras con saldo`}
         />
-        <Stat label="Te deben (fiado)" value={money(data.porCobrar)} hint="Ventas fiadas sin cobrar" />
+        {FIADOS_ACTIVOS && (
+          <Stat label="Te deben (fiado)" value={money(data.porCobrar)} hint="Ventas fiadas sin cobrar" />
+        )}
       </div>
     </section>
   )

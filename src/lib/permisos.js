@@ -1,6 +1,7 @@
 /*
- * Qué puede hacer cada rol, en palabras simples. Es la misma regla que aplica el servidor (api/_lib/acciones.js y
- * rpc.js): acá solo se explica. Lo usan la página Equipo, Ajustes ("Tu usuario") y la Guía.
+ * Qué puede hacer cada rol POR DEFECTO, en palabras simples (los valores salen de shared/permisos.js, que es lo que
+ * aplica el servidor). El dueño después puede cambiar cada permiso a cada persona desde Equipo.
+ * Lo usan la página Equipo y la Guía.
  */
 
 export const ROLES_INFO = {
@@ -14,19 +15,18 @@ export const ROLES_INFO = {
   },
   vendedor: {
     nombre: 'Vendedor',
-    resumen: 'Vende, cobra fiados e ingresa mercadería en su local. Ve las ventas que cargó hoy, sin totales.',
+    resumen: 'Vende e ingresa mercadería en su local. Ve las ventas que cargó hoy, sin totales.',
   },
 }
 
 // [qué, dueño, encargado, vendedor]. true = puede; false = no lo ve; texto = puede, con ese límite.
 export const PERMISOS = [
-  ['Cargar ventas (pagadas, fiadas, venta libre)', true, 'En su local', 'En su local'],
+  ['Cargar ventas (de productos o venta libre)', true, 'En su local', 'En su local'],
   ['Ver la lista de ventas', 'Todas, de cualquier día', 'Las de hoy de su local', 'Las suyas de hoy'],
   ['Cuántas ventas se cargaron hoy', true, true, true],
   ['Total vendido, balance y gráficos', true, false, false],
   ['Anular ventas', true, 'Las de hoy de su local', false],
-  ['Cobrar fiados y mandar recordatorios', true, 'De su local', 'De su local'],
-  ['Clientes (buscar, ver qué compraron y qué deben)', true, true, true],
+  ['Clientes (buscar y ver qué compraron)', true, true, true],
   ['Cuánto gastó en total cada cliente', true, false, false],
   ['Editar datos de clientes', true, true, false],
   ['Ver stock y precios (de los dos locales)', true, true, true],

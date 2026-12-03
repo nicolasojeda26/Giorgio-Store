@@ -6,6 +6,7 @@ import { money, percent } from '../lib/format.js'
 import { calcularPrecio, descuentoMedio, puntoEquilibrio, simularMes } from '../../shared/finanzas.js'
 import { PageHeader, cardClass } from '../components/ui.jsx'
 import { RolCard } from './Equipo.jsx'
+import { FIADOS_ACTIVOS } from '../lib/config.js'
 
 /*
  * Guía de uso. Cada rol ve solo lo que puede hacer. Los ejemplos con números se calculan con las mismas
@@ -35,28 +36,30 @@ const ejMes = simularMes({
   sueldo: 500000,
 })
 
-// rol: quién ve la sección. todos | encargado (encargado y dueño) | dueno
+// Quién ve cada sección: rol 'dueno' (solo el dueño) o permiso (alcanza con uno). Sin nada, todos.
 const SECCIONES = [
   { id: 'empezar', titulo: 'Para empezar', rol: 'dueno', Contenido: Empezar },
-  { id: 'locales', titulo: 'Locales y usuarios', rol: 'todos', Contenido: Locales },
-  { id: 'balance', titulo: 'El Inicio y el balance', rol: 'todos', Contenido: Balance },
-  { id: 'vender', titulo: 'Registrar una venta', rol: 'todos', Contenido: Vender },
-  { id: 'fiados', titulo: 'Ventas fiadas', rol: 'todos', Contenido: Fiados },
-  { id: 'clientes', titulo: 'Clientes', rol: 'todos', Contenido: Clientes },
-  { id: 'turno', titulo: 'Abrir y cerrar la caja', rol: 'todos', Contenido: Turno },
-  { id: 'stock', titulo: 'Stock', rol: 'todos', Contenido: Stock },
-  { id: 'traspasos', titulo: 'Traspasos entre locales', rol: 'encargado', Contenido: Traspasos },
-  { id: 'compras', titulo: 'Compras y deudas', rol: 'dueno', Contenido: Compras },
-  { id: 'caja', titulo: 'Caja', rol: 'encargado', Contenido: Caja },
-  { id: 'finanzas', titulo: 'Finanzas', rol: 'dueno', Contenido: Finanzas },
-  { id: 'calculadoras', titulo: 'Calculadoras', rol: 'dueno', Contenido: Calculadoras },
+  { id: 'locales', titulo: 'Locales, usuarios y permisos', Contenido: Locales },
+  { id: 'balance', titulo: 'El Inicio y el balance', Contenido: Balance },
+  { id: 'vender', titulo: 'Registrar una venta', Contenido: Vender },
+  { id: 'fiados', titulo: 'Ventas fiadas', Contenido: Fiados },
+  { id: 'clientes', titulo: 'Clientes', Contenido: Clientes },
+  { id: 'turno', titulo: 'Abrir y cerrar la caja', permiso: ['arqueo', 'ver_caja'], Contenido: Turno },
+  { id: 'stock', titulo: 'Stock', Contenido: Stock },
+  { id: 'traspasos', titulo: 'Traspasos entre locales', permiso: ['traspasos'], Contenido: Traspasos },
+  { id: 'compras', titulo: 'Compras y deudas', permiso: ['compras'], Contenido: Compras },
+  { id: 'caja', titulo: 'Caja', permiso: ['gastos', 'ver_caja'], Contenido: Caja },
+  { id: 'finanzas', titulo: 'Finanzas', permiso: ['finanzas'], Contenido: Finanzas },
+  { id: 'calculadoras', titulo: 'Calculadoras', permiso: ['finanzas'], Contenido: Calculadoras },
   { id: 'ajustes', titulo: 'Medios de pago y ajustes', rol: 'dueno', Contenido: Ajustes },
-  { id: 'preguntas', titulo: 'Preguntas frecuentes', rol: 'todos', Contenido: Preguntas },
+  { id: 'preguntas', titulo: 'Preguntas frecuentes', Contenido: Preguntas },
 ]
 
 export default function Guia() {
-  const { dueno, encargado } = useApp()
-  const visibles = SECCIONES.filter((s) => s.rol === 'todos' || (s.rol === 'dueno' ? dueno : encargado))
+  const { dueno, puede } = useApp()
+  const visibles = SECCIONES.filter(
+    (s) => (FIADOS_ACTIVOS || s.id !== 'fiados') && (s.rol === 'dueno' ? dueno : !s.permiso || puede(...s.permiso)),
+  )
   // Los links "Ver en la guía" de cada pantalla llegan con #tema: se baja hasta ese tema.
   const { hash } = useLocation()
   useEffect(() => {
@@ -203,7 +206,8 @@ function Locales() {
         <p>Tu usuario trabaja siempre en tu local: lo que cargás queda ahí. Su nombre aparece arriba.</p>
       )}
       <p>
-        Hay tres tipos de usuario. Los números del negocio (totales, balance, saldos y ganancias) los ve solo el dueño.
+        Hay tres tipos de usuario. El rol define con qué permisos arranca cada uno; el dueño los puede cambiar persona
+        por persona. Por defecto, los números del negocio (totales, balance, saldos y ganancias) los ve solo el dueño.
       </p>
       <div className="grid gap-3">
         {['vendedor', 'encargado', 'dueno'].map((rol) => (
@@ -229,6 +233,12 @@ function Locales() {
               Después la puede cambiar en Ajustes.
             </li>
           </Pasos>
+          <p>
+            <strong>Para cambiar lo que puede hacer alguien:</strong> en <Ir to="/equipo">Equipo</Ir> tocá su nombre y,
+            en <strong>Permisos</strong>, prendé o apagá cada cosa (por ejemplo, que un vendedor de confianza vea el
+            total vendido o pueda contar stock). Se aplica en el momento. Con <strong>Volver a los del rol</strong>{' '}
+            queda como cualquier vendedor o encargado.
+          </p>
           <Tip>
             Si cambiás el local o el rol de alguien, o le ponés una contraseña nueva, se le cierra la sesión y tiene que
             volver a entrar. Para que alguien deje de entrar, editalo en Equipo y apagá &quot;Puede ingresar&quot;: sus
@@ -241,7 +251,7 @@ function Locales() {
 }
 
 function Balance() {
-  const { dueno, encargado } = useApp()
+  const { dueno, puede } = useApp()
   if (!dueno) {
     return (
       <>
@@ -251,13 +261,14 @@ function Balance() {
         </p>
         <p>
           Abajo están los botones <strong>Nueva venta</strong>
-          {encargado && (
+          {puede('gastos') && (
             <>
               {' '}
               y <strong>Nuevo gasto</strong>
             </>
           )}
-          , para cargar todo rápido. Los totales y el balance del negocio los ve el dueño.
+          , para cargar todo rápido.
+          {puede('ver_totales') ? ' También ves el total vendido hoy.' : ' Los totales del negocio los ve el dueño.'}
         </p>
       </>
     )
@@ -270,7 +281,7 @@ function Balance() {
       </p>
       <ul className="list-disc space-y-1 pl-6">
         <li>
-          <strong>Ventas:</strong> todo lo vendido (pagado y fiado).
+          <strong>Ventas:</strong> todo lo vendido.
         </li>
         <li>
           <strong>Gastos:</strong> lo que salió de la caja (gastos fijos, variables y pagos a proveedores; sin tus
@@ -310,11 +321,9 @@ function Vender() {
           valor y qué se vendió. No descuenta stock.
         </li>
         <li>
-          Tocá <strong>Continuar</strong>. Ahí podés cambiar cantidades o hacer un precio especial, y elegís si la venta
-          fue <strong>pagada</strong> (con qué medio de pago) o <strong>fiada</strong> (queda debiendo; hay que poner a
-          quién). Si pagó con dos medios (por ejemplo, una parte en efectivo y otra con Mercado Pago), tocá{' '}
-          <strong>&quot;Pagó con dos medios&quot;</strong> y poné cuánto con cada uno. Si fiás pero deja algo, ponelo en{' '}
-          <strong>&quot;¿Dejó algo ahora?&quot;</strong>.
+          Tocá <strong>Continuar</strong>. Ahí podés cambiar cantidades o hacer un precio especial, y elegís con qué
+          medio de pago se cobró. Si pagó con dos medios (por ejemplo, una parte en efectivo y otra con Mercado Pago),
+          tocá <strong>&quot;Pagó con dos medios&quot;</strong> y poné cuánto con cada uno.
         </li>
         <li>
           Si querés, poné el cliente y su celular, un descuento o una nota, y tocá <strong>Crear venta</strong>.
@@ -345,8 +354,8 @@ function Vender() {
         </>
       )}
       <Tip>
-        Para corregir una venta mal cargada, anulala en Ventas (dueño o encargado) y cargala de nuevo: los productos
-        vuelven al stock y el cobro sale de la caja.
+        Para corregir una venta mal cargada, anulala en Ventas (quien tenga permiso de anular) y cargala de nuevo: los
+        productos vuelven al stock y el cobro sale de la caja.
       </Tip>
     </>
   )
@@ -386,8 +395,8 @@ function Clientes() {
         te lo sugiere y completa su celular.
       </p>
       <p>
-        Tocando un cliente ves cuánto compró, cuántas veces, si debe algo y el historial de compras, con un botón para
-        escribirle por WhatsApp.
+        Tocando un cliente ves cuánto compró, cuántas veces y el historial de compras, con un botón para escribirle por
+        WhatsApp.
       </p>
     </>
   )
@@ -406,7 +415,7 @@ function Turno() {
         <li>
           <strong>Al cerrar:</strong> tocá Cerrar caja, contá el cajón y escribí el total.
           {dueno &&
-            ' Vos ves además el resumen del turno (ventas por medio de pago, fiado y gastos) y cuánto efectivo tendría que haber.'}
+            ' Vos ves además el resumen del turno (ventas por medio de pago y gastos) y cuánto efectivo tendría que haber.'}
         </li>
       </Pasos>
       {dueno ? (
@@ -423,7 +432,7 @@ function Turno() {
 }
 
 function Stock() {
-  const { encargado, dueno } = useApp()
+  const { puede, dueno } = useApp()
   return (
     <>
       <p>
@@ -431,17 +440,19 @@ function Stock() {
         Los que están en el mínimo o por debajo aparecen como &quot;Reponer&quot; y en el Inicio.
       </p>
       <ul className="list-disc space-y-1 pl-6">
-        <li>
-          <strong>Ingresar:</strong> cuando llega mercadería sin factura (o la trae el dueño). Escribís cuántas unidades
-          entraron y se suman.
-        </li>
-        {encargado && (
+        {puede('ingresar_stock') && (
+          <li>
+            <strong>Ingresar:</strong> cuando llega mercadería sin factura (o la trae el dueño). Escribís cuántas
+            unidades entraron y se suman.
+          </li>
+        )}
+        {puede('contar_stock') && (
           <li>
             <strong>Contar:</strong> cuando hacés un conteo. Escribís cuántas hay de verdad y el sistema corrige la
             diferencia (rotura, regalo, error). Queda anotado quién y por qué.
           </li>
         )}
-        {dueno && (
+        {puede('productos') && (
           <li>
             <strong>Nuevo producto:</strong> con foto (sacala con el celular o elegila de la galería; aparece en la
             grilla de Nueva venta), costo, precio, stock inicial de cada local y stock mínimo (el mismo para los dos
@@ -722,24 +733,29 @@ function Ajustes() {
 }
 
 function Preguntas() {
-  const { dueno } = useApp()
+  const { dueno, puede } = useApp()
   const items = [
-    ['Cargué mal una venta, ¿qué hago?', 'Que el encargado o el dueño la anule y la vuelvas a cargar bien.', true],
-    ['El stock no coincide con lo que hay', 'El encargado o el dueño usa "Contar" y pone el número real.', true],
+    ['Cargué mal una venta, ¿qué hago?', 'Se anula en Ventas y se vuelve a cargar bien.', true],
+    ['El stock no coincide con lo que hay', 'Se usa "Contar" en Stock y se pone el número real.', true],
     [
-      'No veo el botón para corregir el stock',
-      'Contar lo hacen el encargado y el dueño. Vos podés ingresar mercadería.',
+      'No veo un botón o una sección',
+      'Cada usuario ve lo que el dueño le habilitó. Si necesitás algo más (contar stock, ver totales, anular ventas), pedíselo: lo cambia en un minuto desde Equipo.',
       !dueno,
     ],
     ['Me olvidé la contraseña', 'Pedile al dueño que te ponga una nueva desde Equipo.', !dueno],
     [
       '¿Por qué no veo el total vendido?',
-      'Los números del negocio (totales, balance, ganancias) los ve solo el dueño. Vos ves cuántas ventas se cargaron hoy y cada una, para controlar.',
-      !dueno,
+      'Los números del negocio (totales, balance, ganancias) los ve el dueño y a quien él se los habilite. Vos ves cuántas ventas se cargaron y cada una, para controlar.',
+      !dueno && !puede('ver_totales'),
     ],
     [
       '¿Cómo le creo un usuario a un vendedor?',
       'En Equipo > Agregar usuario. Elegís Vendedor y su local, y al final le mandás los datos por WhatsApp. En Equipo también ves qué le queda oculto a cada rol.',
+      dueno,
+    ],
+    [
+      '¿Puedo darle más (o menos) permisos a un vendedor?',
+      'Sí. En Equipo tocá su nombre y, en Permisos, prendé o apagá cada cosa: ver totales, contar stock, anular ventas, cargar gastos, etc. Solo le cambia a esa persona.',
       dueno,
     ],
     [

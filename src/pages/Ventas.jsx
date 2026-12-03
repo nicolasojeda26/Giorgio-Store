@@ -8,7 +8,11 @@ import { Button, Confirm, Empty, PageHeader, Stat, cardClass } from '../componen
 import Ayuda from '../components/Ayuda.jsx'
 
 export default function Ventas() {
-  const { usuario, dueno, encargado, sucursal, nombreLocal, run, notify } = useApp()
+  const { dueno, puede, sucursal, nombreLocal, run, notify } = useApp()
+  const historial = puede('ventas_historial')
+  const totales = puede('ver_totales')
+  const costos = puede('ver_costos')
+  const delLocal = puede('ventas_local')
   const todos = dueno && !sucursal
   const { state } = useLocation()
   // Como en Treinta, arranca mostrando las ventas de hoy.
@@ -38,10 +42,12 @@ export default function Ventas() {
       <PageHeader
         title="Ventas"
         subtitle={
-          usuario.rol === 'vendedor'
-            ? 'Las que cargaste hoy'
+          !delLocal
+            ? historial
+              ? 'Las que cargaste vos'
+              : 'Las que cargaste hoy'
             : !dueno
-              ? `Hoy en ${nombreLocal(sucursal)}`
+              ? `${historial ? '' : 'Hoy en '}${nombreLocal(sucursal)}`
               : todos
                 ? 'Todos los locales'
                 : nombreLocal(sucursal)
@@ -54,8 +60,8 @@ export default function Ventas() {
         }
       >
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          {/* El historial y los totales son del dueño; los empleados ven las ventas de hoy para controlar. */}
-          {dueno && <PeriodPicker value={per} onChange={setPer} />}
+          {/* Sin permiso de historial, solo las ventas de hoy (para controlar que estén todas). */}
+          {historial && <PeriodPicker value={per} onChange={setPer} />}
           <Link to="/ventas/nueva" className="btn btn-gold w-full sm:hidden">
             <Plus size={18} strokeWidth={2} aria-hidden="true" />
             Registrar venta
@@ -63,13 +69,13 @@ export default function Ventas() {
         </div>
       </PageHeader>
       <Ayuda id="ventas" guia="vender">
-        {dueno
-          ? 'Elegí Día, Semana o Mes para ver lo vendido. Una venta fiada lleva a Fiados para cobrarla. Para corregir una venta, anulala y cargala de nuevo.'
-          : 'Acá están las ventas que se cargaron hoy. Revisá que estén todas: si falta alguna, cargala; si una quedó mal, la anula el encargado o el dueño y se vuelve a cargar.'}
+        {totales
+          ? 'Elegí Día, Semana o Mes para ver lo vendido. Para corregir una venta, anulala y cargala de nuevo.'
+          : 'Acá están las ventas que se cargaron hoy. Revisá que estén todas: si falta alguna, cargala; si una quedó mal, se anula y se vuelve a cargar.'}
       </Ayuda>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        {dueno ? (
+        {totales ? (
           <Stat
             label={`Vendido ${per.periodo === 'dia' ? 'en el día' : delPeriodo(per.periodo).replace('del ', 'en el ').replace('de la ', 'en la ')}`}
             value={money(total)}
@@ -77,12 +83,12 @@ export default function Ventas() {
           />
         ) : (
           <Stat
-            label={usuario.rol === 'vendedor' ? 'Cargaste hoy' : 'Cargadas hoy'}
+            label={delLocal ? (historial ? 'Cargadas' : 'Cargadas hoy') : historial ? 'Cargaste' : 'Cargaste hoy'}
             value={validas.length === 1 ? '1 venta' : `${validas.length} ventas`}
             hint="Revisá que estén todas las que hiciste"
           />
         )}
-        {dueno && (
+        {costos && totales && (
           <Stat
             label="Ganancia bruta de esas ventas"
             value={money(validas.reduce((s, v) => s + v.total - v.costo - v.comision, 0))}
@@ -146,9 +152,9 @@ export default function Ventas() {
                 {v.nota}
               </p>
             )}
-            {encargado && v.estado === 'ok' && (
+            {(costos || puede('anular_ventas')) && v.estado === 'ok' && (
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3 text-sm">
-                {dueno ? (
+                {costos ? (
                   <span className="text-mute-ink">
                     Costo {money(v.costo)} · comisión {money(v.comision)} · queda{' '}
                     <strong className="text-ink">{money(v.total - v.costo - v.comision)}</strong>
@@ -156,9 +162,11 @@ export default function Ventas() {
                 ) : (
                   <span />
                 )}
-                <Button variant="secondary" onClick={() => setAnular(v)} className="min-h-11 px-4">
-                  Anular
-                </Button>
+                {puede('anular_ventas') && (
+                  <Button variant="secondary" onClick={() => setAnular(v)} className="min-h-11 px-4">
+                    Anular
+                  </Button>
+                )}
               </div>
             )}
           </li>

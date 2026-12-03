@@ -30,7 +30,7 @@ const normalize = (s) =>
     .toLowerCase()
 
 export default function Productos() {
-  const { dueno, encargado, sucursal, activas } = useApp()
+  const { dueno, puede, sucursal, activas } = useApp()
   const { data, error } = useData('productos')
   // Dueño con "Todos los locales": se ve el stock de cada local y al ingresar o contar se elige dónde.
   const todos = dueno && !sucursal
@@ -67,7 +67,7 @@ export default function Productos() {
         title="Stock"
         subtitle={dueno ? (todos ? 'Todos los locales' : activas.find((l) => l.id === sucursal)?.nombre) : null}
         action={
-          dueno && (
+          puede('productos') && (
             <Link to="/productos/nuevo" className="btn btn-gold min-h-12 px-5">
               <Plus size={18} strokeWidth={2} aria-hidden="true" />
               <span className="hidden sm:inline">Nuevo producto</span>
@@ -77,8 +77,12 @@ export default function Productos() {
         }
       />
       <Ayuda id="stock" guia="stock">
-        <strong>Ingresar</strong> suma lo que llega al local.{' '}
-        {encargado && (
+        {puede('ingresar_stock') && (
+          <>
+            <strong>Ingresar</strong> suma lo que llega al local.{' '}
+          </>
+        )}
+        {puede('contar_stock') && (
           <>
             <strong>Contar</strong> corrige el stock con lo que hay de verdad.{' '}
           </>
@@ -86,7 +90,7 @@ export default function Productos() {
         Abajo de cada producto ves cuánto hay en el otro local.
       </Ayuda>
 
-      {dueno && (
+      {puede('ver_costos') && (
         <div className="mb-4 grid gap-3 sm:grid-cols-3">
           <Stat label="Unidades en stock" value={number(activos.reduce((s, p) => s + Math.max(p.stock, 0), 0))} />
           <Stat label="Stock valorizado al costo" value={money(valorCosto)} />
@@ -129,7 +133,7 @@ export default function Productos() {
           <Empty title={productos.length ? 'Nada por acá' : 'Todavía no hay productos'}>
             {productos.length
               ? 'Probá con otra búsqueda o filtro.'
-              : dueno
+              : puede('productos')
                 ? 'Cargá el primero con "Nuevo producto".'
                 : ''}
           </Empty>
@@ -140,7 +144,7 @@ export default function Productos() {
         {lista.map((p) => {
           const bajo = bajoEnAlguno(p)
           const otros = activas.filter((l) => l.id !== sucursal)
-          const margen = dueno && p.precio > 0 ? (p.precio - p.costo) / p.precio : null
+          const margen = puede('ver_costos') && p.precio > 0 && p.costo != null ? (p.precio - p.costo) / p.precio : null
           return (
             <li key={p.id} className={`${cardClass} p-4`}>
               <div className="flex items-start justify-between gap-4">
@@ -153,7 +157,7 @@ export default function Productos() {
                   />
                 )}
                 <div className="min-w-0 flex-1">
-                  {dueno ? (
+                  {puede('productos') ? (
                     <Link to={`/productos/${p.id}`} className="font-semibold underline-offset-4 hover:underline">
                       {p.nombre}
                     </Link>
@@ -218,15 +222,17 @@ export default function Productos() {
                   </div>
                 )}
                 <div className="flex gap-2">
-                  <Button
-                    variant="secondary"
-                    onClick={() => setMover({ producto: p, tipo: 'ingreso' })}
-                    className="min-h-11 px-3"
-                  >
-                    <PackagePlus size={16} strokeWidth={1.8} aria-hidden="true" />
-                    Ingresar
-                  </Button>
-                  {encargado && (
+                  {puede('ingresar_stock') && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => setMover({ producto: p, tipo: 'ingreso' })}
+                      className="min-h-11 px-3"
+                    >
+                      <PackagePlus size={16} strokeWidth={1.8} aria-hidden="true" />
+                      Ingresar
+                    </Button>
+                  )}
+                  {puede('contar_stock') && (
                     <Button
                       variant="secondary"
                       onClick={() => setMover({ producto: p, tipo: 'ajuste' })}
